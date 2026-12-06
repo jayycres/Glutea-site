@@ -47,3 +47,7 @@ li { margin-bottom: 8px; }
 footer { text-align: center; padding: 28px 20px 48px; color: var(--muted); font-size: 13px; }
 footer .links { margin-bottom: 10px; font-size: 15px; }
 @media (max-width: 480px) { .day li { flex-direction: column; gap: 0; } }
+
+.top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.creator-link { background: linear-gradient(135deg, var(--pink2), var(--pink)); color: #fff !important; font-weight: 800; font-size: 13px; padding: 8px 15px; border-radius: 999px; box-shadow: 0 6px 16px rgba(217, 74, 130, .3); white-space: nowrap; }
+.creator-link:hover { text-decoration: none !important; transform: translateY(-1px); }

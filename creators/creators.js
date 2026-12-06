@@ -9,8 +9,13 @@
   var sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
   var appEl = document.getElementById('app');
   var navEl = document.getElementById('nav');
+  var barEl = document.getElementById('bar');
 
-  var user = null, isAdmin = false, profile = null, campaigns = [], curId = null, pendingVerify = null, recovering = false;
+  var user = null, isAdmin = false, profile = null, campaigns = [], curId = null, adminCampId = null;
+  var pendingVerify = null, recovering = false, loadedUid;
+  var attn = { n: 0, items: [], waiting: 0 };
+  var guideCache = {};
+  var skTimer = null, barTimer = null;
 
   // ---------- small helpers ----------
   function h(tag, attrs) {
@@ -33,10 +38,17 @@
     el.appendChild(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
   function render() {
+    clearTimeout(skTimer);
     appEl.textContent = '';
     for (var i = 0; i < arguments.length; i++) add(appEl, arguments[i]);
     window.scrollTo(0, 0);
   }
+  function skeleton() {
+    appEl.textContent = '';
+    add(appEl, [h('div', { class: 'sk sk-title' }), h('div', { class: 'sk sk-line' }), h('div', { class: 'sk sk-card' }), h('div', { class: 'sk sk-card' })]);
+  }
+  function barStart() { clearTimeout(barTimer); barEl.classList.add('on'); barEl.style.width = '22%'; barTimer = setTimeout(function () { barEl.style.width = '68%'; }, 250); }
+  function barDone() { clearTimeout(barTimer); barEl.style.width = '100%'; barTimer = setTimeout(function () { barEl.classList.remove('on'); barEl.style.width = '0'; }, 300); }
   function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
   function ext(url, text) {
     if (!/^https?:\/\//i.test(url || '')) return h('span', {}, url || '');
@@ -48,7 +60,11 @@
   function setNote(slot, text, kind) { slot.textContent = ''; if (text) slot.appendChild(note(text, kind)); }
   function field(label, input, hint) { return h('label', {}, label, hint ? h('small', {}, hint) : null, input); }
   function clean(s, max) { return (s || '').trim().slice(0, max || 500); }
-  var STATUS = { submitted: 'Waiting for review', changes_requested: 'Changes requested', approved: 'Approved, ready to post', posted: 'Posted' };
+  function busy(btn, on, label) { btn.disabled = on; btn.classList.toggle('loading', on); if (label) btn.textContent = label; }
+  function pageHead(title, em, lead) { return h('header', { class: 'page page-head' }, h('h1', {}, title, em ? h('em', {}, em) : null), lead ? h('p', { class: 'lead' }, lead) : null); }
+  function empty(emoji, text) { return h('div', { class: 'panel empty' }, h('span', { class: 'big' }, emoji), h('p', { class: 'muted' }, text)); }
+
+  var STATUS = { submitted: '⏳ Waiting for review', changes_requested: '✏️ Changes requested', approved: '✅ Approved, ready to post', posted: '🎉 Posted' };
   function pill(s) { return h('span', { class: 'status ' + s }, STATUS[s] || s); }
   function nice(err) {
     var m = (err && (err.message || err.code || '')) + '';
@@ -65,7 +81,7 @@
   }
   // Turns plain text into paragraphs, bullet lists and numbered lists (safe: only text nodes).
   function richText(text) {
-    var box = h('div', {});
+    var box = h('div', { class: 'richtext' });
     String(text || '').split(/\n{2,}/).forEach(function (block) {
       var lines = block.split('\n').filter(function (l) { return l.trim() !== ''; });
       if (!lines.length) return;
@@ -80,28 +96,67 @@
     });
     return box;
   }
-  function busy(btn, on, label) { btn.disabled = on; if (label) btn.textContent = label; }
+  function emojiFor(title) {
+    var t = String(title).toLowerCase();
+    var map = [['what glutea', '🍑'], ['look for', '🔎'], ['how a campaign', '🗺️'], ['one rule', '💖'], ['length', '⏱️'], ['hook', '🪝'], ['shot', '🎥'], ['health', '🩺'], ['disclosure', '🏷️'], ['draft', '📝']];
+    for (var i = 0; i < map.length; i++) if (t.indexOf(map[i][0]) > -1) return map[i][1];
+    return '✨';
+  }
+
+  // ---------- "seen" tracking so new answers from the owner show up as a badge ----------
+  function seenMap() { try { return JSON.parse(localStorage.getItem('glutea-seen') || '{}'); } catch (e) { return {}; } }
+  function markSeen(id) { try { var m = seenMap(); m[id] = new Date().toISOString(); localStorage.setItem('glutea-seen', JSON.stringify(m)); } catch (e) { /* fine */ } }
+  async function loadAttention() {
+    attn = { n: 0, items: [], waiting: 0 };
+    if (!user) return;
+    try {
+      var jobs = [];
+      if (isAdmin) jobs.push(sb.from('submissions').select('id', { count: 'exact', head: true }).eq('status', 'submitted').then(function (r) { attn.waiting = r.count || 0; }));
+      if (isMember()) {
+        jobs.push(Promise.all([
+          sb.from('submissions').select('id, number, status').eq('user_id', user.id),
+          sb.from('submission_messages').select('submission_id, created_at').eq('from_admin', true),
+        ]).then(function (rs) {
+          var subs = rs[0].data || [], msgs = rs[1].data || [], seen = seenMap(), latest = {};
+          msgs.forEach(function (m) { if (!latest[m.submission_id] || new Date(m.created_at) > new Date(latest[m.submission_id])) latest[m.submission_id] = m.created_at; });
+          subs.forEach(function (s) {
+            var unread = !!latest[s.id] && (!seen[s.id] || new Date(latest[s.id]) > new Date(seen[s.id]));
+            var act = s.status === 'changes_requested' || s.status === 'approved';
+            if (unread || act) { attn.n++; attn.items.push({ id: s.id, number: s.number, status: s.status, unread: unread }); }
+          });
+        }));
+      }
+      await Promise.all(jobs);
+    } catch (e) { /* badges are a bonus */ }
+  }
+  function needsYou(id) { return attn.items.some(function (i) { return i.id === id; }); }
 
   // ---------- session ----------
+  async function currentUid() { var s = (await sb.auth.getSession()).data.session; return s ? s.user.id : null; }
   async function loadUser() {
     var s = (await sb.auth.getSession()).data.session;
     user = s ? s.user : null;
-    isAdmin = false; profile = null; campaigns = [];
+    isAdmin = false; profile = null; campaigns = []; guideCache = {};
+    loadedUid = user ? user.id : null;
     if (!user) return;
     var res = await Promise.all([
       sb.rpc('am_i_admin'),
       sb.from('creator_profiles').select('*').eq('user_id', user.id).maybeSingle(),
+      sb.from('campaigns').select('*').order('created_at', { ascending: true }),
     ]);
     isAdmin = res[0].data === true;
     profile = res[1].data;
+    campaigns = res[2].data || [];
     if (!profile) {
       var nm = clean((user.user_metadata && user.user_metadata.display_name) || (user.email || '').split('@')[0], 80) || 'Creator';
       var ins = await sb.from('creator_profiles').insert({ user_id: user.id, display_name: nm }).select().maybeSingle();
       profile = ins.data || { display_name: nm };
     }
-    var c = await sb.from('campaigns').select('*').order('created_at', { ascending: true });
-    campaigns = c.data || [];
     if (!curId || !campaigns.some(function (x) { return x.id === curId; })) curId = campaigns.length ? campaigns[0].id : null;
+  }
+  async function refreshCampaigns() {
+    var c = await sb.from('campaigns').select('*').order('created_at', { ascending: true });
+    campaigns = c.data || campaigns;
   }
   function curCampaign() { return campaigns.filter(function (c) { return c.id === curId; })[0] || null; }
   function isMember() { return campaigns.length > 0; }
@@ -110,40 +165,48 @@
     navEl.textContent = '';
     if (!user) {
       navEl.appendChild(h('a', { class: 'pill-btn', href: '#/signin' }, 'Sign in'));
-      navEl.appendChild(h('a', { class: 'pill-btn on', href: '#/signup' }, 'Create account'));
+      navEl.appendChild(h('a', { class: 'pill-btn on', href: '#/signup' }, '✨ Create account'));
       return;
     }
-    if (isMember()) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/hub' }, 'My campaign'));
-    if (isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/admin' }, 'Owner'));
-    navEl.appendChild(h('button', { class: 'pill-btn', type: 'button', onclick: async function () { await sb.auth.signOut(); user = null; isAdmin = false; campaigns = []; drawNav(); go('#/'); } }, 'Sign out'));
+    if (isMember()) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/hub' }, '💗 My campaign', attn.n ? h('span', { class: 'dot' }, String(attn.n)) : null));
+    if (isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/admin' }, '👑 Owner', attn.waiting ? h('span', { class: 'dot' }, String(attn.waiting)) : null));
+    navEl.appendChild(h('button', { class: 'pill-btn', type: 'button', onclick: async function () { await sb.auth.signOut(); user = null; isAdmin = false; campaigns = []; loadedUid = null; attn = { n: 0, items: [], waiting: 0 }; drawNav(); go('#/'); } }, 'Sign out'));
   }
 
   // ---------- router ----------
   var routing = 0;
   async function route() {
     var my = ++routing;
+    barStart();
+    clearTimeout(skTimer);
+    skTimer = setTimeout(skeleton, 150);
     var hash = location.hash || '#/';
     if (/access_token|refresh_token|type=recovery|error_description/.test(hash)) { hash = '#/'; history.replaceState(null, '', location.pathname); }
     var parts = hash.replace(/^#\/?/, '').split('/');
     var page = parts[0] || '';
     try {
-      if (!appEl.firstChild || appEl.firstChild.nodeType !== 1) render(h('p', { class: 'muted' }, 'Loading…'));
-      await loadUser();
+      var uid = await currentUid();
+      if (uid !== loadedUid || (uid && !profile)) await loadUser();
+      if (my !== routing) return;
+      await loadAttention();
       if (my !== routing) return;
       drawNav();
-      if (recovering && user) return viewNewPassword();
-      if (page === 'signin') return viewSignIn();
-      if (page === 'signup') return viewSignUp();
-      if (page === 'reset') return viewReset();
-      if (!user) return viewLanding();
-      if (page === 'join') return viewJoin();
-      if (page === 'hub') return viewHub(parts[1] || 'brief');
-      if (page === 'new') return viewNewVideo();
-      if (page === 'video') return viewVideo(parts[1]);
-      if (page === 'admin') return isAdmin ? viewAdmin(parts[1] || 'review', parts[2]) : go('#/');
-      return isMember() ? go('#/hub') : viewWelcome();
+      if (recovering && user) await viewNewPassword();
+      else if (page === 'signin') viewSignIn();
+      else if (page === 'signup') viewSignUp();
+      else if (page === 'reset') viewReset();
+      else if (!user) viewLanding();
+      else if (page === 'join') await viewJoin();
+      else if (page === 'hub') await viewHub(parts[1] || 'brief');
+      else if (page === 'new') viewNewVideo();
+      else if (page === 'video') await viewVideo(parts[1]);
+      else if (page === 'admin') { if (isAdmin) await viewAdmin(parts[1] || 'review', parts[2]); else go('#/'); }
+      else if (isMember()) go('#/hub');
+      else await viewJoin();
     } catch (e) {
       render(note('Something went wrong loading this page. Please refresh, or email support@glutea.app.', 'err'));
+    } finally {
+      if (my === routing) { clearTimeout(skTimer); barDone(); }
     }
   }
 
@@ -152,32 +215,43 @@
     var slot = h('div', {});
     var f = h('form', { onsubmit: async function (ev) {
       ev.preventDefault();
-      var btn = f.querySelector('button'); busy(btn, true, 'Sending…'); setNote(slot, '');
-      if (f.hp.value) { busy(btn, false, 'Apply'); return; }
+      var btn = f.querySelector('button.btn'); busy(btn, true, 'Sending…'); setNote(slot, '');
+      if (f.hp.value) { busy(btn, false, 'Send my application 💌'); return; }
       var row = {
         name: clean(f.nm.value, 120), email: clean(f.em.value, 254), instagram: clean(f.ig.value, 80) || null, tiktok: clean(f.tt.value, 80) || null,
         followers: clean(f.fo.value, 40) || null, location: clean(f.lo.value, 120) || null, about: clean(f.ab.value, 1500) || null,
       };
       var r = await sb.from('creator_applications').insert(row);
-      if (r.error) { setNote(slot, 'We could not send that. Please check your name and email, or email support@glutea.app.', 'err'); busy(btn, false, 'Apply'); return; }
-      f.reset(); busy(btn, false, 'Apply');
-      setNote(slot, 'Thank you! We got your application and will get back to you within 2 to 3 days to let you know if we would like you on this campaign or one coming up.', 'ok');
+      if (r.error) { setNote(slot, 'We could not send that. Please check your name and email, or email support@glutea.app.', 'err'); busy(btn, false, 'Send my application 💌'); return; }
+      f.reset(); busy(btn, false, 'Send my application 💌');
+      setNote(slot, '🎉 Thank you! We got your application and will get back to you within 2 to 3 days to let you know if we would like you on this campaign or one coming up.', 'ok');
     } },
       h('div', { class: 'row' }, field('Your name', h('input', { name: 'nm', required: true, maxlength: 120, autocomplete: 'name' })), field('Email', h('input', { name: 'em', type: 'email', required: true, maxlength: 254, autocomplete: 'email' }))),
-      h('div', { class: 'row' }, field('Instagram handle', h('input', { name: 'ig', maxlength: 80, placeholder: '@yourname' })), field('TikTok handle', h('input', { name: 'tt', maxlength: 80, placeholder: '@yourname (optional)' }))),
-      h('div', { class: 'row' }, field('Followers (about)', h('input', { name: 'fo', maxlength: 40, placeholder: 'for example 5K' })), field('Where do you live?', h('input', { name: 'lo', maxlength: 120, placeholder: 'City, state' }))),
+      h('div', { class: 'row' }, field('📸 Instagram handle', h('input', { name: 'ig', maxlength: 80, placeholder: '@yourname' })), field('🎵 TikTok handle', h('input', { name: 'tt', maxlength: 80, placeholder: '@yourname (optional)' }))),
+      h('div', { class: 'row' }, field('Followers (about)', h('input', { name: 'fo', maxlength: 40, placeholder: 'for example 5K' })), field('📍 Where do you live?', h('input', { name: 'lo', maxlength: 120, placeholder: 'City, state' }))),
       field('Tell us about you', h('textarea', { name: 'ab', maxlength: 1500, placeholder: 'What do you post? How do you train? Anything else we should know.' })),
       h('div', { class: 'hp', 'aria-hidden': 'true' }, h('input', { name: 'hp', tabindex: '-1', autocomplete: 'off' })),
-      h('button', { class: 'btn', type: 'submit' }, 'Apply'));
+      h('button', { class: 'btn', type: 'submit' }, 'Send my application 💌'));
+    function step(em, title, text) { return h('div', { class: 'step' }, h('div', { class: 'em' }, em), h('b', {}, title), h('span', { class: 't' }, text)); }
     render(
-      h('header', { class: 'page' }, h('h1', {}, 'Glutea ', h('em', {}, 'Creators')),
-        h('p', { class: 'lead' }, 'Make real, honest Reels about training your glutes with Glutea, an iPhone app for women.')),
+      h('section', { class: 'hero' },
+        h('span', { class: 'float a' }, '💗'), h('span', { class: 'float b' }, '🍑'), h('span', { class: 'float c' }, '✨'), h('span', { class: 'float d' }, '🔥'),
+        h('h1', {}, 'Glutea ', h('em', {}, 'Creators')),
+        h('p', {}, 'Make real, honest Reels about training your glutes with Glutea, the glute app made for women. Get paid for content that already feels like you.'),
+        h('p', {}, h('a', { class: 'btn', href: '#/signup' }, '✨ Create account'), ' ', h('a', { class: 'pill-btn', href: '#/signin' }, 'Sign in'))),
+      h('div', { class: 'perks' }, h('span', { class: 'chip' }, '💸 Paid per Reel'), h('span', { class: 'chip' }, '🎁 Free Glutea membership'), h('span', { class: 'chip' }, '🎬 Your voice, your style'), h('span', { class: 'chip' }, '💌 Clear feedback')),
+      h('h2', {}, '🗺️ How it works'),
+      h('div', { class: 'steps' },
+        step('🔑', 'Join', 'Create an account and enter your campaign code, or apply below.'),
+        step('📖', 'Learn', 'Read the brief and guide: hooks, ideas and the simple rules.'),
+        step('💌', 'Send a draft', 'Share a link to your video. We reply with feedback.'),
+        step('🎉', 'Post and get paid', 'Post as a Collab with @glutea.app and we pay after approval.')),
+      h('div', { class: 'panel pink' },
+        h('h2', {}, '🙋‍♀️ Already part of a campaign?'),
+        h('p', {}, 'Create your account, then enter the campaign code we sent you. Your brief, guide, drafts and feedback all live here.'),
+        h('p', {}, h('a', { class: 'btn', href: '#/signup' }, 'Create account'))),
       h('div', { class: 'panel' },
-        h('h2', {}, 'Already part of a campaign?'),
-        h('p', {}, 'Create your account, then enter the campaign code we sent you. Everything for your campaign lives here: the brief, the guide, sending drafts and getting feedback.'),
-        h('p', {}, h('a', { class: 'btn', href: '#/signup' }, 'Create account'), ' ', h('a', { class: 'pill-btn', href: '#/signin' }, 'Sign in'))),
-      h('div', { class: 'panel' },
-        h('h2', {}, 'Want to become a Glutea creator?'),
+        h('h2', {}, '💌 Want to become a Glutea creator?'),
         h('p', { class: 'muted' }, 'Tell us about you and your Instagram and TikTok. We reply within 2 to 3 days. Glutea is in the United States for now, so we are looking for creators with US audiences. Small accounts are welcome.'),
         f, slot),
       h('p', { class: 'note' }, 'Glutea is for general fitness and education. It is not medical advice. Paid partnerships are always clearly labeled.'));
@@ -195,7 +269,7 @@
       field('Email', h('input', { name: 'em', type: 'email', required: true, autocomplete: 'email' })),
       field('Password', h('input', { name: 'pw', type: 'password', required: true, autocomplete: 'current-password' })),
       h('button', { class: 'btn', type: 'submit' }, 'Sign in'));
-    render(h('header', { class: 'page' }, h('h1', {}, 'Sign ', h('em', {}, 'in'))),
+    render(pageHead('👋 Welcome ', 'back'),
       h('div', { class: 'panel' }, f, slot, h('p', { class: 'small' }, h('a', { href: '#/reset' }, 'Forgot your password?'), ' · ', h('a', { href: '#/signup' }, 'Create account'))));
   }
 
@@ -215,8 +289,7 @@
       field('Email', h('input', { name: 'em', type: 'email', required: true, autocomplete: 'email' })),
       field('Password', h('input', { name: 'pw', type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }), 'At least 8 characters.'),
       h('button', { class: 'btn', type: 'submit' }, 'Create account'));
-    render(h('header', { class: 'page' }, h('h1', {}, 'Create your ', h('em', {}, 'account')),
-      h('p', { class: 'lead' }, 'After you sign in you can enter your campaign code.')),
+    render(pageHead('✨ Create your ', 'account', 'After you sign in you can enter your campaign code.'),
       h('div', { class: 'panel' }, f, slot,
         h('p', { class: 'small' }, 'By creating an account you agree to the ', h('a', { href: '/creators/privacy/' }, 'creator privacy notice'), ' and our ', h('a', { href: '/terms/' }, 'terms'), '. Already have one? ', h('a', { href: '#/signin' }, 'Sign in'))));
   }
@@ -239,9 +312,9 @@
       field('Code from the email', h('input', { name: 'code', required: true, inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 20 })),
       isReset ? field('New password', h('input', { name: 'pw', type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }), 'At least 8 characters.') : null,
       h('button', { class: 'btn', type: 'submit' }, 'Continue'));
-    render(h('header', { class: 'page' }, h('h1', {}, 'Check your ', h('em', {}, 'email'))),
+    render(pageHead('📬 Check your ', 'email'),
       h('div', { class: 'panel' },
-        h('p', {}, 'We sent a message to ', h('b', {}, pendingVerify.email), '. Enter the code from it below. If the email has a button or link instead, you can tap that.'), f, slot,
+        h('p', {}, 'We sent a message to ', h('b', {}, pendingVerify.email), '. If it has a button or link, tap that. If it has a code, enter it below.'), f, slot,
         h('p', { class: 'small' }, 'Nothing arrived? Check spam, or email support@glutea.app.')));
   }
 
@@ -254,7 +327,7 @@
       if (u.error) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'Save password'); return; }
       recovering = false; go('#/');
     } }, field('New password', h('input', { name: 'pw', type: 'password', required: true, minlength: 8, autocomplete: 'new-password' }), 'At least 8 characters.'), h('button', { class: 'btn', type: 'submit' }, 'Save password'));
-    render(h('header', { class: 'page' }, h('h1', {}, 'Choose a new ', h('em', {}, 'password'))), h('div', { class: 'panel' }, f, slot));
+    render(pageHead('🔐 Choose a new ', 'password'), h('div', { class: 'panel' }, f, slot));
   }
 
   function viewReset() {
@@ -269,101 +342,112 @@
     } },
       field('Email', h('input', { name: 'em', type: 'email', required: true, autocomplete: 'email' })),
       h('button', { class: 'btn', type: 'submit' }, 'Send reset email'));
-    render(h('header', { class: 'page' }, h('h1', {}, 'Reset your ', h('em', {}, 'password'))),
-      h('div', { class: 'panel' }, h('p', {}, 'Enter your email. We will send you a code to choose a new password.'), f, slot,
+    render(pageHead('🔑 Reset your ', 'password'),
+      h('div', { class: 'panel' }, h('p', {}, 'Enter your email. We will send you a link or code to choose a new password.'), f, slot,
         h('p', { class: 'small' }, h('a', { href: '#/signin' }, 'Back to sign in'))));
   }
 
   // ---------- signed in, no campaign yet ----------
   async function guideBlock(onlyOverview) {
-    var q = sb.from('guide_sections').select('*').order('sort', { ascending: true });
-    if (onlyOverview) q = q.eq('tier', 'overview');
-    var r = await q;
-    var rows = r.data || [];
+    var key = onlyOverview ? 'o' : 'a';
+    var rows = guideCache[key];
+    if (!rows) {
+      var q = sb.from('guide_sections').select('*').order('sort', { ascending: true });
+      if (onlyOverview) q = q.eq('tier', 'overview');
+      rows = (await q).data || [];
+      guideCache[key] = rows;
+    }
     var box = h('div', {});
     rows.forEach(function (s, i) {
-      var d = h('details', { class: 'sec' }, h('summary', {}, s.title), richText(s.body));
+      var d = h('details', { class: 'sec' }, h('summary', {}, h('span', { class: 'ic' }, emojiFor(s.title)), s.title), richText(s.body));
       if (onlyOverview || i === 0) d.setAttribute('open', '');
       box.appendChild(d);
     });
     return box;
   }
 
-  async function viewWelcome() { return viewJoin(true); }
-
-  async function viewJoin(welcome) {
+  async function viewJoin() {
     var slot = h('div', {});
     var f = h('form', { onsubmit: async function (ev) {
       ev.preventDefault(); var btn = f.querySelector('button.btn'); busy(btn, true, 'Checking…'); setNote(slot, '');
       var r = await sb.rpc('join_campaign', { p_code: clean(f.code.value, 40) });
-      if (r.error) { setNote(slot, nice(r.error), 'err'); busy(btn, false, 'Join'); return; }
+      if (r.error) { setNote(slot, nice(r.error), 'err'); busy(btn, false, 'Join campaign 🎉'); return; }
       curId = r.data; await loadUser(); drawNav(); go('#/hub');
     } },
       field('Campaign code', h('input', { name: 'code', required: true, maxlength: 40, autocapitalize: 'characters', autocomplete: 'off', placeholder: 'Enter your code' })),
-      h('button', { class: 'btn', type: 'submit' }, 'Join campaign'));
+      h('button', { class: 'btn', type: 'submit' }, 'Join campaign 🎉'));
     var guide = await guideBlock(true);
-    render(h('header', { class: 'page' }, h('h1', {}, 'Welcome, ', h('em', {}, (profile && profile.display_name) || 'creator')),
-      h('p', { class: 'lead' }, 'Enter the campaign code we sent you to open your campaign.')),
+    render(h('section', { class: 'hero' },
+        h('span', { class: 'float a' }, '💗'), h('span', { class: 'float b' }, '🍑'), h('span', { class: 'float c' }, '✨'), h('span', { class: 'float d' }, '🔥'),
+        h('h1', {}, 'Welcome, ', h('em', {}, (profile && profile.display_name) || 'creator'), ' 👋'),
+        h('p', {}, 'Enter the campaign code we sent you to open your campaign.')),
       h('div', { class: 'panel' }, f, slot, h('p', { class: 'small' }, 'No code yet? We are always looking for new creators. ', h('a', { href: '#/' }, 'Apply on the Creators page'), ' and we will get back to you in 2 to 3 days.')),
-      h('h2', {}, 'A quick overview'), guide);
+      h('h2', {}, '📖 A quick overview'), guide);
   }
 
   // ---------- creator hub ----------
+  function attentionBanner() {
+    if (!attn.items.length) return null;
+    var it = attn.items[0];
+    var text = it.status === 'changes_requested' ? '✏️ Video ' + it.number + ' needs a few changes.' :
+      it.status === 'approved' ? '🎉 Video ' + it.number + ' is approved. Time to post it!' : '💌 You have a new message on video ' + it.number + '.';
+    if (attn.items.length > 1) text += ' (+' + (attn.items.length - 1) + ' more)';
+    return h('div', { class: 'alert' }, h('span', { class: 'big' }, '🔔'), h('span', {}, text), h('a', { class: 'pill-btn on', href: attn.items.length === 1 ? '#/video/' + it.id : '#/hub/videos' }, 'Open'));
+  }
+
   async function viewHub(tab) {
     var c = curCampaign();
-    if (!c) return viewWelcome();
+    if (!c) return viewJoin();
     var tabs = h('div', { class: 'tabs' },
-      ['brief', 'guide', 'videos'].map(function (t) {
-        var label = { brief: 'Brief', guide: 'Guide', videos: 'My videos' }[t];
-        return h('a', { class: 'pill-btn' + (tab === t ? ' on' : ''), href: '#/hub/' + t }, label);
+      [['brief', '📋 Brief'], ['guide', '💡 Guide'], ['videos', '🎬 My videos']].map(function (t) {
+        return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/hub/' + t[0] }, t[1], t[0] === 'videos' && attn.n ? h('span', { class: 'dot' }, String(attn.n)) : null);
       }));
-    var head = h('header', { class: 'page' }, h('h1', {}, c.name),
+    var head = h('header', { class: 'page page-head' }, h('h1', {}, '💗 ', c.name),
       campaigns.length > 1 ? h('p', {}, campaigns.map(function (x) { return h('button', { class: 'pill-btn' + (x.id === curId ? ' on' : ''), type: 'button', onclick: function () { curId = x.id; route(); } }, x.name); })) : null);
+    var banner = attentionBanner();
     if (tab === 'guide') {
-      return render(head, tabs, await guideBlock(false));
+      return render(head, banner, tabs, await guideBlock(false));
     }
     if (tab === 'videos') {
       var r = await sb.from('submissions').select('*').eq('campaign_id', c.id).eq('user_id', user.id).order('number', { ascending: true }).order('created_at', { ascending: true });
       var list = r.data || [];
-      return render(head, tabs,
-        h('p', {}, h('a', { class: 'btn', href: '#/new' }, 'New video')),
+      return render(head, banner, tabs,
+        h('p', {}, h('a', { class: 'btn', href: '#/new' }, '🎬 New video')),
         list.length ? h('div', { class: 'list' }, list.map(function (s) {
-          return h('a', { class: 'item', href: '#/video/' + s.id }, h('span', {}, h('b', {}, 'Video ' + s.number + ' · ' + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram')), h('span', { class: 'sub' }, 'Updated ' + fmtDate(s.updated_at))), pill(s.status));
-        })) : h('div', { class: 'panel' }, h('p', { class: 'muted' }, 'No videos yet. When your first draft is ready, tap New video and paste a link to it.')));
+          return h('a', { class: 'item', href: '#/video/' + s.id }, h('span', {}, h('b', {}, 'Video ' + s.number + ' · ' + (s.platform === 'tiktok' ? '🎵 TikTok' : '📸 Instagram')), h('span', { class: 'sub' }, 'Updated ' + fmtDate(s.updated_at))), h('span', { class: 'right' }, needsYou(s.id) ? h('span', { class: 'dot' }, '!') : null, pill(s.status)));
+        })) : empty('🎥', 'No videos yet. When your first draft is ready, tap New video and paste a link to it.'));
     }
     // brief
-    render(head, tabs,
+    render(head, banner, tabs,
       h('div', { class: 'panel' },
         c.summary ? h('p', { class: 'lead' }, c.summary) : null,
-        h('dl', { class: 'kv' },
-          c.suggested_length ? [h('dt', {}, 'Suggested length'), h('dd', {}, c.suggested_length)] : null,
-          c.due_note ? [h('dt', {}, 'Timing'), h('dd', {}, c.due_note)] : null),
+        h('div', { class: 'chips' }, c.suggested_length ? h('span', { class: 'chip' }, '⏱️ ' + c.suggested_length) : null, c.due_note ? h('span', { class: 'chip' }, '📅 ' + c.due_note) : null),
         c.brief ? richText(c.brief) : null),
-      h('div', { class: 'callout' }, h('b', { class: 't' }, 'Before you film'), h('p', {}, 'Read the Guide, especially the health and disclosure rules. If you are not sure about something, send us your draft and ask.')),
-      h('p', {}, h('a', { class: 'btn', href: '#/hub/guide' }, 'Open the guide'), ' ', h('a', { class: 'pill-btn', href: '#/new' }, 'Send a draft')));
+      h('div', { class: 'callout' }, h('b', { class: 't' }, '⚠️ Before you film'), h('p', {}, 'Read the Guide, especially the health and disclosure rules. If you are not sure about something, send us your draft and ask.')),
+      h('p', {}, h('a', { class: 'btn', href: '#/hub/guide' }, '💡 Open the guide'), ' ', h('a', { class: 'pill-btn', href: '#/new' }, 'Send a draft')));
   }
 
   function viewNewVideo() {
     var c = curCampaign();
-    if (!c) return viewWelcome();
+    if (!c) return viewJoin();
     var slot = h('div', {});
     var f = h('form', { onsubmit: async function (ev) {
       ev.preventDefault(); var btn = f.querySelector('button.btn'); busy(btn, true, 'Sending…'); setNote(slot, '');
       var link = clean(f.link.value, 600);
-      if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste a full link that starts with https://', 'err'); busy(btn, false, 'Send draft'); return; }
+      if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste a full link that starts with https://', 'err'); busy(btn, false, 'Send draft 🚀'); return; }
       var r = await sb.from('submissions').insert({ campaign_id: c.id, user_id: user.id, number: parseInt(f.num.value, 10) || 1, platform: f.pf.value, draft_url: link, draft_note: clean(f.nt.value, 1500) || null }).select().maybeSingle();
-      if (r.error || !r.data) { setNote(slot, nice(r.error), 'err'); busy(btn, false, 'Send draft'); return; }
+      if (r.error || !r.data) { setNote(slot, nice(r.error), 'err'); busy(btn, false, 'Send draft 🚀'); return; }
       notify('submitted', r.data.id);
       go('#/video/' + r.data.id);
     } },
       h('div', { class: 'row' },
         field('Video number', h('input', { name: 'num', type: 'number', min: '1', max: '20', value: '1', required: true })),
-        field('Platform', h('select', { name: 'pf' }, h('option', { value: 'instagram' }, 'Instagram Reel'), h('option', { value: 'tiktok' }, 'TikTok')))),
-      field('Link to your draft', h('input', { name: 'link', type: 'url', required: true, maxlength: 600, placeholder: 'https://…' }), 'Upload the video to Google Drive, Dropbox or iCloud, turn on link sharing, and paste the link.'),
+        field('Platform', h('select', { name: 'pf' }, h('option', { value: 'instagram' }, '📸 Instagram Reel'), h('option', { value: 'tiktok' }, '🎵 TikTok')))),
+      field('Link to your draft', h('input', { name: 'link', type: 'url', required: true, maxlength: 600, placeholder: 'https://…' }), 'Upload the video to iCloud, Google Drive or Dropbox, turn on link sharing, and paste the link.'),
       field('Notes for us', h('textarea', { name: 'nt', maxlength: 1500, placeholder: 'Caption idea, questions, anything you want us to look at.' })),
-      h('button', { class: 'btn', type: 'submit' }, 'Send draft'));
-    render(h('header', { class: 'page' }, h('h1', {}, 'Send a ', h('em', {}, 'draft')), h('p', { class: 'lead' }, 'We will review it and answer within about 3 days.')),
-      h('div', { class: 'panel' }, f, slot), h('p', {}, h('a', { href: '#/hub/videos' }, 'Back to my videos')));
+      h('button', { class: 'btn', type: 'submit' }, 'Send draft 🚀'));
+    render(pageHead('🎬 Send a ', 'draft', 'We will review it and answer within about 3 days.'),
+      h('div', { class: 'panel' }, f, slot), h('p', {}, h('a', { href: '#/hub/videos' }, '← Back to my videos')));
   }
 
   async function notify(kind, id) {
@@ -373,16 +457,20 @@
   function thread(msgs, meIsAdmin) {
     return h('div', { class: 'thread' }, msgs.map(function (m) {
       var mine = meIsAdmin ? m.from_admin : !m.from_admin;
-      return h('div', { class: 'bubble' + (mine ? ' me' : '') }, h('span', { class: 'who' }, (m.from_admin ? 'Glutea' : 'Creator') + ' · ' + fmtTime(m.created_at)), m.body);
+      return h('div', { class: 'bubble' + (mine ? ' me' : '') }, h('span', { class: 'who' }, (m.from_admin ? '💗 Glutea' : '🙋‍♀️ Creator') + ' · ' + fmtTime(m.created_at)), m.body);
     }));
   }
 
   async function viewVideo(id) {
     if (!id) return go('#/hub/videos');
-    var r = await sb.from('submissions').select('*').eq('id', id).eq('user_id', user.id).maybeSingle();
-    var s = r.data;
-    if (!s) return render(note('We could not find that video.', 'err'), h('p', {}, h('a', { href: '#/hub/videos' }, 'Back to my videos')));
-    var ms = (await sb.from('submission_messages').select('*').eq('submission_id', id).order('created_at', { ascending: true })).data || [];
+    var rs = await Promise.all([
+      sb.from('submissions').select('*').eq('id', id).eq('user_id', user.id).maybeSingle(),
+      sb.from('submission_messages').select('*').eq('submission_id', id).order('created_at', { ascending: true }),
+    ]);
+    var s = rs[0].data;
+    if (!s) return render(note('We could not find that video.', 'err'), h('p', {}, h('a', { href: '#/hub/videos' }, '← Back to my videos')));
+    var ms = rs[1].data || [];
+    markSeen(id);
     var slot = h('div', {});
     var action = null;
 
@@ -390,29 +478,29 @@
       var f = h('form', { onsubmit: async function (ev) {
         ev.preventDefault(); var btn = f.querySelector('button.btn'); busy(btn, true, 'Sending…'); setNote(slot, '');
         var link = clean(f.link.value, 600);
-        if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste a full link that starts with https://', 'err'); busy(btn, false, 'Send updated draft'); return; }
+        if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste a full link that starts with https://', 'err'); busy(btn, false, 'Send updated draft 🚀'); return; }
         var u = await sb.from('submissions').update({ draft_url: link, draft_note: clean(f.nt.value, 1500) || null, status: 'submitted' }).eq('id', id);
-        if (u.error) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'Send updated draft'); return; }
+        if (u.error) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'Send updated draft 🚀'); return; }
         notify('submitted', id); route();
       } },
-        h('h3', {}, 'Send your updated draft'),
+        h('h3', {}, '✏️ Send your updated draft'),
         field('Link to the new version', h('input', { name: 'link', type: 'url', required: true, maxlength: 600, value: s.draft_url })),
         field('What did you change?', h('textarea', { name: 'nt', maxlength: 1500 })),
-        h('button', { class: 'btn', type: 'submit' }, 'Send updated draft'));
+        h('button', { class: 'btn', type: 'submit' }, 'Send updated draft 🚀'));
       action = h('div', { class: 'panel' }, f, slot);
     } else if (s.status === 'approved') {
       var f2 = h('form', { onsubmit: async function (ev) {
         ev.preventDefault(); var btn = f2.querySelector('button.btn'); busy(btn, true, 'Saving…'); setNote(slot, '');
         var link = clean(f2.pl.value, 600);
-        if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste the full link to your post.', 'err'); busy(btn, false, 'I posted it'); return; }
+        if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste the full link to your post.', 'err'); busy(btn, false, 'I posted it 🎉'); return; }
         var u = await sb.from('submissions').update({ status: 'posted', posted_url: link }).eq('id', id);
-        if (u.error) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'I posted it'); return; }
+        if (u.error) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'I posted it 🎉'); return; }
         route();
       } },
-        h('h3', {}, 'Approved! Post it, then paste the link'),
+        h('h3', {}, '🎉 Approved! Post it, then paste the link'),
         h('p', { class: 'muted' }, 'Post as a Collab with @glutea.app, use the paid partnership label, and keep it live for at least 30 days.'),
         field('Link to your post', h('input', { name: 'pl', type: 'url', required: true, maxlength: 600, placeholder: 'https://www.instagram.com/reel/…' })),
-        h('button', { class: 'btn', type: 'submit' }, 'I posted it'));
+        h('button', { class: 'btn', type: 'submit' }, 'I posted it 🎉'));
       action = h('div', { class: 'panel' }, f2, slot);
     } else if (s.status === 'posted') {
       var f3 = h('form', { onsubmit: async function (ev) {
@@ -422,10 +510,10 @@
         if (link && !/^https?:\/\//i.test(link)) { setNote(slot, 'The insights link must start with https://', 'err'); busy(btn, false, 'Save numbers'); return; }
         var u = await sb.from('submissions').update({ views: v, insights_url: link }).eq('id', id);
         if (u.error) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'Save numbers'); return; }
-        setNote(slot, 'Saved. Thank you!', 'ok'); busy(btn, false, 'Save numbers');
+        setNote(slot, '💗 Saved. Thank you!', 'ok'); busy(btn, false, 'Save numbers');
       } },
-        h('h3', {}, 'Your numbers'),
-        h('p', { class: 'muted' }, 'At day 30, add your view count and a link to a screenshot of your Instagram insights (upload it to Drive, Dropbox or iCloud and share the link). We use it to pay any view bonus.'),
+        h('h3', {}, '📈 Your numbers'),
+        h('p', { class: 'muted' }, 'At day 30, add your view count and a link to a screenshot of your Instagram insights (upload it to iCloud, Drive or Dropbox and share the link). We use it to pay any view bonus.'),
         h('div', { class: 'row' }, field('Views at day 30', h('input', { name: 'vw', type: 'number', min: '0', value: s.views === null ? '' : s.views })), field('Insights screenshot link', h('input', { name: 'ins', type: 'url', maxlength: 600, value: s.insights_url || '' }))),
         h('button', { class: 'btn', type: 'submit' }, 'Save numbers'));
       action = h('div', { class: 'panel' }, h('p', {}, 'Your post: ', ext(s.posted_url)), f3, slot);
@@ -439,19 +527,34 @@
       route();
     } }, field('Message to Glutea', h('textarea', { name: 'msg', maxlength: 2000, required: true })), h('button', { class: 'btn alt', type: 'submit' }, 'Send message'));
 
-    render(h('header', { class: 'page' }, h('h1', {}, 'Video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
+    render(h('header', { class: 'page page-head' }, h('h1', {}, '🎬 Video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
       h('div', { class: 'panel' }, h('dl', { class: 'kv' }, h('dt', {}, 'Your draft'), h('dd', {}, ext(s.draft_url)), s.draft_note ? [h('dt', {}, 'Your note'), h('dd', {}, s.draft_note)] : null),
-        ms.length ? thread(ms, false) : h('p', { class: 'muted' }, 'No messages yet. We will answer here and by email.'), reply),
-      action, h('p', {}, h('a', { href: '#/hub/videos' }, 'Back to my videos')));
+        ms.length ? thread(ms, false) : h('p', { class: 'muted' }, '💬 No messages yet. We will answer here and by email.'), reply),
+      action, h('p', {}, h('a', { href: '#/hub/videos' }, '← Back to my videos')));
   }
 
   // ---------- owner ----------
+  function genCode() {
+    var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', out = '', buf = new Uint32Array(8);
+    crypto.getRandomValues(buf);
+    for (var i = 0; i < 8; i++) out += chars[buf[i] % chars.length];
+    return out;
+  }
+  function adminCampaign() { return campaigns.filter(function (x) { return x.id === adminCampId; })[0] || campaigns[0] || null; }
+  function campaignPicker() {
+    var cur = adminCampaign();
+    if (campaigns.length < 2) return null;
+    return h('p', {}, campaigns.map(function (x) {
+      return h('button', { class: 'pill-btn' + (cur && x.id === cur.id ? ' on' : ''), type: 'button', onclick: function () { adminCampId = x.id; route(); } }, x.name);
+    }));
+  }
+
   async function viewAdmin(tab, arg) {
     if (tab === 'video' && arg) return viewAdminVideo(arg);
-    var tabsDef = [['review', 'Review'], ['apps', 'Applications'], ['people', 'Creators'], ['campaign', 'Campaign']];
-    var tabs = h('div', { class: 'tabs' }, tabsDef.map(function (t) { return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/admin/' + t[0] }, t[1]); }));
-    var head = h('header', { class: 'page' }, h('h1', {}, 'Owner ', h('em', {}, 'screen')));
-    var c = campaigns[0] || null;
+    var tabsDef = [['review', '🔍 Review'], ['apps', '📝 Applications'], ['people', '👯 Creators'], ['campaign', '🎯 Campaign']];
+    var tabs = h('div', { class: 'tabs' }, tabsDef.map(function (t) { return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/admin/' + t[0] }, t[1], t[0] === 'review' && attn.waiting ? h('span', { class: 'dot' }, String(attn.waiting)) : null); }));
+    var head = pageHead('👑 Owner ', 'screen');
+    var c = adminCampaign();
     var slot = h('div', {});
 
     if (tab === 'apps') {
@@ -467,28 +570,38 @@
           h('div', { class: 'row' }, field('Status', sel), field('Notes', notes)),
           h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: async function () { var u = await sb.from('creator_applications').update({ admin_notes: clean(notes.value, 2000) || null }).eq('id', a.id); setNote(slot, u.error ? nice(u.error) : 'Notes saved.', u.error ? 'err' : 'ok'); } }, 'Save notes')));
       });
-      return render(head, tabs, slot, list.length ? list : h('p', { class: 'muted' }, 'No applications yet.'));
+      return render(head, tabs, slot, list.length ? list : empty('📭', 'No applications yet.'));
     }
 
     if (tab === 'people') {
-      if (!c) return render(head, tabs, h('p', { class: 'muted' }, 'No campaign yet.'));
+      if (!c) return render(head, tabs, empty('🎯', 'No campaign yet.'));
       var mem = (await sb.rpc('admin_members', { p_campaign: c.id })).data || [];
-      return render(head, tabs, slot, h('p', { class: 'muted' }, c.name + ': ' + mem.filter(function (m) { return m.status === 'active'; }).length + ' active'),
-        h('div', { class: 'list' }, mem.map(function (m) {
+      return render(head, tabs, campaignPicker(), slot, h('p', { class: 'muted' }, c.name + ': ' + mem.filter(function (m) { return m.status === 'active'; }).length + ' active'),
+        mem.length ? h('div', { class: 'list' }, mem.map(function (m) {
           var b = h('button', { class: 'pill-btn', type: 'button', onclick: async function () {
             var u = await sb.from('campaign_members').update({ status: m.status === 'active' ? 'removed' : 'active' }).eq('campaign_id', c.id).eq('user_id', m.user_id);
             if (u.error) setNote(slot, nice(u.error), 'err'); else route();
           } }, m.status === 'active' ? 'Remove' : 'Restore');
           return h('div', { class: 'item' }, h('span', {}, h('b', {}, m.display_name || m.email), h('span', { class: 'sub' }, m.email + (m.instagram ? ' · ' + m.instagram : '') + ' · joined ' + fmtDate(m.joined_at))), b);
-        })));
+        })) : empty('👯', 'Nobody has joined yet.'));
     }
 
     if (tab === 'campaign') {
-      if (!c) return render(head, tabs, h('p', { class: 'muted' }, 'No campaign yet.'));
+      var nf = h('form', { onsubmit: async function (ev) {
+        ev.preventDefault(); var nb = nf.querySelector('button.btn'); busy(nb, true, 'Creating…');
+        var name = clean(nf.cn.value, 120);
+        if (!name) { busy(nb, false, 'Create campaign'); return; }
+        var ins = await sb.from('campaigns').insert({ name: name, code: genCode(), summary: null, suggested_length: 'About 15 to 30 seconds works well for most Reels. This is only a suggestion.', due_note: 'Post within 30 days after we tell you the app is live.', brief: null }).select().maybeSingle();
+        if (ins.error || !ins.data) { setNote(slot, nice(ins.error), 'err'); busy(nb, false, 'Create campaign'); return; }
+        await refreshCampaigns(); adminCampId = ins.data.id; go('#/admin/campaign');
+      } }, field('New campaign name', h('input', { name: 'cn', required: true, maxlength: 120, placeholder: 'GLUTEA Campaign 2' })), h('button', { class: 'btn', type: 'submit' }, 'Create campaign'));
+      var newPanel = h('div', { class: 'panel' }, h('h3', {}, '🆕 Start a new campaign'), h('p', { class: 'small' }, 'It gets its own code. The guide and rules are shared by every campaign; you edit this campaign\'s brief below.'), nf);
+      if (!c) return render(head, tabs, slot, newPanel);
       var f = h('form', { onsubmit: async function (ev) {
         ev.preventDefault(); var btn = f.querySelector('button.btn'); busy(btn, true, 'Saving…');
         var u = await sb.from('campaigns').update({ name: clean(f.nm.value, 120), summary: clean(f.su.value, 1000) || null, suggested_length: clean(f.sl.value, 200) || null, due_note: clean(f.dn.value, 400) || null, brief: clean(f.br.value, 6000) || null, active: f.ac.checked }).eq('id', c.id);
-        busy(btn, false, 'Save campaign'); setNote(slot, u.error ? nice(u.error) : 'Saved.', u.error ? 'err' : 'ok');
+        if (!u.error) await refreshCampaigns();
+        busy(btn, false, 'Save campaign'); setNote(slot, u.error ? nice(u.error) : '💗 Saved.', u.error ? 'err' : 'ok');
       } },
         field('Name', h('input', { name: 'nm', value: c.name, required: true, maxlength: 120 })),
         field('Summary', h('textarea', { name: 'su', maxlength: 1000 })),
@@ -498,49 +611,67 @@
         h('label', {}, h('span', {}, h('input', { name: 'ac', type: 'checkbox', checked: c.active, style: 'width:auto;margin-right:8px' }), 'Active (people can join with the code)')),
         h('button', { class: 'btn', type: 'submit' }, 'Save campaign'));
       f.su.value = c.summary || ''; f.br.value = c.brief || '';
-      return render(head, tabs, h('div', { class: 'panel' }, h('h3', {}, 'Campaign code'), h('p', {}, h('span', { class: 'copy' }, c.code), ' ',
-        h('button', { class: 'pill-btn', type: 'button', onclick: function () { if (navigator.clipboard) navigator.clipboard.writeText(c.code).then(function () { setNote(slot, 'Code copied.', 'ok'); }, function () {}); } }, 'Copy')),
-        h('p', { class: 'small' }, 'Give this code only to creators who signed the agreement. They enter it after creating an account.')), h('div', { class: 'panel' }, f, slot));
+      return render(head, tabs, campaignPicker(), h('div', { class: 'panel' }, h('h3', {}, '🔑 Campaign code'), h('p', {}, h('span', { class: 'copy' }, c.code), ' ',
+        h('button', { class: 'pill-btn', type: 'button', onclick: function () { if (navigator.clipboard) navigator.clipboard.writeText(c.code).then(function () { setNote(slot, 'Code copied.', 'ok'); }, function () {}); } }, 'Copy'), ' ',
+        h('button', { class: 'pill-btn', type: 'button', onclick: async function () {
+          var u = await sb.from('campaigns').update({ code: genCode() }).eq('id', c.id);
+          if (u.error) setNote(slot, nice(u.error), 'err'); else { await refreshCampaigns(); route(); }
+        } }, 'Make a new code')),
+        h('p', { class: 'small' }, 'Give this code only to creators who signed the agreement. They enter it after creating an account. A new code stops the old one from working for new people; creators already in the campaign stay in.')), h('div', { class: 'panel' }, f, slot), newPanel);
     }
 
     // review queue
-    var subs = (await sb.from('submissions').select('*').order('updated_at', { ascending: false })).data || [];
-    var profs = (await sb.from('creator_profiles').select('user_id, display_name, instagram')).data || [];
-    var names = {}; profs.forEach(function (p) { names[p.user_id] = p; });
+    var rr = await Promise.all([
+      sb.from('submissions').select('*').order('updated_at', { ascending: false }),
+      sb.from('creator_profiles').select('user_id, display_name, instagram'),
+    ]);
+    var subs = rr[0].data || [], names = {};
+    (rr[1].data || []).forEach(function (p) { names[p.user_id] = p; });
     var order = { submitted: 0, changes_requested: 1, approved: 2, posted: 3 };
     subs.sort(function (a, b) { return order[a.status] - order[b.status] || (a.updated_at < b.updated_at ? 1 : -1); });
     var waiting = subs.filter(function (s) { return s.status === 'submitted'; }).length;
-    render(head, tabs, h('p', { class: 'muted' }, waiting ? waiting + ' waiting for your review' : 'Nothing waiting for review.'),
+    render(head, tabs, h('p', { class: 'muted' }, waiting ? '⏳ ' + waiting + ' waiting for your review' : '✅ Nothing waiting for review.'),
       subs.length ? h('div', { class: 'list' }, subs.map(function (s) {
         var p = names[s.user_id] || {};
-        return h('a', { class: 'item', href: '#/admin/video/' + s.id }, h('span', {}, h('b', {}, (p.display_name || 'Creator') + ' · video ' + s.number), h('span', { class: 'sub' }, (s.platform === 'tiktok' ? 'TikTok' : 'Instagram') + ' · ' + fmtDate(s.updated_at) + (s.views !== null ? ' · ' + s.views + ' views' : ''))), pill(s.status));
-      })) : h('div', { class: 'panel' }, h('p', { class: 'muted' }, 'No videos yet.')));
+        return h('a', { class: 'item', href: '#/admin/video/' + s.id }, h('span', {}, h('b', {}, (p.display_name || 'Creator') + ' · video ' + s.number), h('span', { class: 'sub' }, (campaigns.length > 1 ? ((campaigns.filter(function (x) { return x.id === s.campaign_id; })[0] || {}).name || '') + ' · ' : '') + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram') + ' · ' + fmtDate(s.updated_at) + (s.views !== null ? ' · ' + s.views + ' views' : ''))), pill(s.status));
+      })) : empty('🎥', 'No videos yet.'));
   }
 
   async function viewAdminVideo(id) {
-    var s = (await sb.from('submissions').select('*').eq('id', id).maybeSingle()).data;
-    if (!s) return render(note('Video not found.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, 'Back')));
+    var rs = await Promise.all([
+      sb.from('submissions').select('*').eq('id', id).maybeSingle(),
+      sb.from('submission_messages').select('*').eq('submission_id', id).order('created_at', { ascending: true }),
+    ]);
+    var s = rs[0].data;
+    if (!s) return render(note('Video not found.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, '← Back')));
+    var ms = rs[1].data || [];
     var p = (await sb.from('creator_profiles').select('*').eq('user_id', s.user_id).maybeSingle()).data || {};
-    var ms = (await sb.from('submission_messages').select('*').eq('submission_id', id).order('created_at', { ascending: true })).data || [];
     var slot = h('div', {});
     var msg = h('textarea', { maxlength: 2000, placeholder: 'Feedback for the creator. Be specific: what to change and why.', style: 'min-height:130px' });
 
-    async function act(newStatus, label) {
+    async function act(newStatus, btn) {
       var text = clean(msg.value, 2000);
       if (newStatus === 'changes_requested' && !text) { setNote(slot, 'Please write what needs to change.', 'err'); return; }
+      if (btn) busy(btn, true);
       if (text) {
         var m = await sb.from('submission_messages').insert({ submission_id: id, author_id: user.id, from_admin: true, body: text });
-        if (m.error) { setNote(slot, nice(m.error), 'err'); return; }
+        if (m.error) { setNote(slot, nice(m.error), 'err'); if (btn) busy(btn, false); return; }
       }
       if (newStatus) {
         var u = await sb.from('submissions').update({ status: newStatus }).eq('id', id);
-        if (u.error) { setNote(slot, nice(u.error), 'err'); return; }
+        if (u.error) { setNote(slot, nice(u.error), 'err'); if (btn) busy(btn, false); return; }
       }
       if (text || newStatus) notify('feedback', id);
       route();
     }
     var vw = h('input', { type: 'number', min: '0', value: s.views === null ? '' : s.views });
-    render(h('header', { class: 'page' }, h('h1', {}, (p.display_name || 'Creator') + ' · video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
+    var bChanges = h('button', { class: 'btn warn', type: 'button' }, '✏️ Request changes');
+    var bApprove = h('button', { class: 'btn', type: 'button' }, '✅ Approve');
+    var bMsg = h('button', { class: 'btn alt', type: 'button' }, '💬 Just send a message');
+    bChanges.addEventListener('click', function () { act('changes_requested', bChanges); });
+    bApprove.addEventListener('click', function () { act('approved', bApprove); });
+    bMsg.addEventListener('click', function () { act(null, bMsg); });
+    render(h('header', { class: 'page page-head' }, h('h1', {}, (p.display_name || 'Creator') + ' · video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
       h('div', { class: 'panel' }, h('dl', { class: 'kv' },
         h('dt', {}, 'Creator'), h('dd', {}, (p.display_name || '-') + (p.instagram ? ' · ' + p.instagram : '') + (p.tiktok ? ' · ' + p.tiktok : '')),
         h('dt', {}, 'Draft'), h('dd', {}, ext(s.draft_url)), s.draft_note ? [h('dt', {}, 'Her note'), h('dd', {}, s.draft_note)] : null,
@@ -548,13 +679,11 @@
         s.insights_url ? [h('dt', {}, 'Insights'), h('dd', {}, ext(s.insights_url))] : null,
         s.views !== null ? [h('dt', {}, 'Views'), h('dd', {}, String(s.views))] : null)),
       h('div', { class: 'panel' }, ms.length ? thread(ms, true) : h('p', { class: 'muted' }, 'No messages yet.'), msg, slot,
-        h('p', {},
-          h('button', { class: 'btn warn', type: 'button', onclick: function () { act('changes_requested'); } }, 'Request changes'), ' ',
-          h('button', { class: 'btn', type: 'button', onclick: function () { act('approved'); } }, 'Approve'), ' ',
-          h('button', { class: 'btn alt', type: 'button', onclick: function () { act(null); } }, 'Just send a message'))),
-      s.status === 'posted' || s.views !== null ? h('div', { class: 'panel' }, h('h3', {}, 'Record views'), field('Views at day 30', vw),
+        h('p', {}, bChanges, ' ', bApprove, ' ', bMsg),
+        h('p', { class: 'small' }, '📧 She gets an email and a notification in the portal when you send feedback.')),
+      s.status === 'posted' || s.views !== null ? h('div', { class: 'panel' }, h('h3', {}, '📈 Record views'), field('Views at day 30', vw),
         h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: async function () { var u = await sb.from('submissions').update({ views: vw.value === '' ? null : parseInt(vw.value, 10) }).eq('id', id); setNote(slot, u.error ? nice(u.error) : 'Views saved.', u.error ? 'err' : 'ok'); } }, 'Save views'))) : null,
-      h('p', {}, h('a', { href: '#/admin/review' }, 'Back to the review list')));
+      h('p', {}, h('a', { href: '#/admin/review' }, '← Back to the review list')));
   }
 
   window.addEventListener('hashchange', route);
