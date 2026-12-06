@@ -524,6 +524,7 @@
       var btn = reply.querySelector('button.btn'); busy(btn, true, 'Sending…');
       var m = await sb.from('submission_messages').insert({ submission_id: id, author_id: user.id, from_admin: false, body: t });
       if (m.error) { setNote(slot, nice(m.error), 'err'); busy(btn, false, 'Send message'); return; }
+      notify('message', id);
       route();
     } }, field('Message to Glutea', h('textarea', { name: 'msg', maxlength: 2000, required: true })), h('button', { class: 'btn alt', type: 'submit' }, 'Send message'));
 
