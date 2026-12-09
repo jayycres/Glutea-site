@@ -127,3 +127,14 @@ input, select, textarea { font-size: 16px; }
 .item > span, .alert > span, .kv dd, .kv dt { min-width: 0; overflow-wrap: anywhere; }
 .item .right { flex-shrink: 0; }
 img, svg, video { max-width: 100%; }
+
+/* Compact navigation: slim header chips, and the section tabs become one slim segmented bar that scrolls sideways on phones. */
+.nav { gap: 6px; }
+.nav .pill-btn { font-size: 12.5px; padding: 5px 11px; border-width: 1.5px; gap: 5px; }
+.nav .pill-btn:hover, .tabs .pill-btn:hover { transform: none; }
+.tabs { display: flex; flex-wrap: nowrap; gap: 2px; margin: 16px 0 16px; padding: 4px; width: fit-content; max-width: 100%; overflow-x: auto; background: var(--soft2); border: 1.5px solid var(--soft); border-radius: 999px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs .pill-btn { flex: none; white-space: nowrap; font-size: 13.5px; padding: 6px 13px; border: 0; background: transparent; color: var(--muted); box-shadow: none; }
+.tabs .pill-btn:hover { background: #fff; color: var(--deep); }
+.tabs .pill-btn.on { background: linear-gradient(135deg, var(--pink2), var(--pink)); color: #fff; box-shadow: 0 3px 9px rgba(224, 69, 127, .25); }
+.dot { min-width: 17px; height: 17px; padding: 0 5px; font-size: 11px; box-shadow: 0 0 0 2px rgba(255, 59, 122, .18); }
