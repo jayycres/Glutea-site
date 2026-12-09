@@ -119,3 +119,11 @@ details.sec[open] summary { color: var(--deep); }
 @media (max-width: 480px) { .kv { grid-template-columns: 1fr; } .kv dd { margin-bottom: 8px; } }
 .copy { font-family: ui-monospace, Menlo, monospace; font-size: 22px; font-weight: 800; letter-spacing: .12em; background: var(--soft); color: var(--deep); padding: 10px 18px; border-radius: 16px; display: inline-block; }
 footer { border-top: 2px solid var(--soft); margin-top: 30px; }
+
+/* Phone zoom fixes: nothing may be wider than the screen, and form fields stay at 16px so iPhones do not zoom in on tap. */
+html, body { max-width: 100%; overflow-x: clip; }
+body { touch-action: manipulation; }
+input, select, textarea { font-size: 16px; }
+.item > span, .alert > span, .kv dd, .kv dt { min-width: 0; overflow-wrap: anywhere; }
+.item .right { flex-shrink: 0; }
+img, svg, video { max-width: 100%; }
