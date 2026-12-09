@@ -13,7 +13,7 @@
 
   var user = null, isAdmin = false, profile = null, campaigns = [], curId = null, adminCampId = null;
   var pendingVerify = null, recovering = false, loadedUid;
-  var attn = { n: 0, items: [], waiting: 0 };
+  var attn = { n: 0, items: [], waiting: 0, dm: 0, dmAdmin: 0 };
   var guideCache = {};
   var skTimer = null, barTimer = null;
 
@@ -107,11 +107,23 @@
   function seenMap() { try { return JSON.parse(localStorage.getItem('glutea-seen') || '{}'); } catch (e) { return {}; } }
   function markSeen(id) { try { var m = seenMap(); m[id] = new Date().toISOString(); localStorage.setItem('glutea-seen', JSON.stringify(m)); } catch (e) { /* fine */ } }
   async function loadAttention() {
-    attn = { n: 0, items: [], waiting: 0 };
+    attn = { n: 0, items: [], waiting: 0, dm: 0, dmAdmin: 0 };
     if (!user) return;
     try {
       var jobs = [];
       if (isAdmin) jobs.push(sb.from('submissions').select('id', { count: 'exact', head: true }).eq('status', 'submitted').then(function (r) { attn.waiting = r.count || 0; }));
+      if (isAdmin) jobs.push(sb.from('creator_dm').select('creator_id, from_admin, created_at').order('created_at', { ascending: false }).limit(1000).then(function (r) {
+        var seen = seenMap(), done = {};
+        (r.data || []).forEach(function (m) {
+          if (done[m.creator_id]) return; done[m.creator_id] = true;
+          var k = 'dm:' + m.creator_id;
+          if (!m.from_admin && (!seen[k] || new Date(m.created_at) > new Date(seen[k]))) attn.dmAdmin++;
+        });
+      }));
+      else jobs.push(sb.from('creator_dm').select('created_at').eq('from_admin', true).order('created_at', { ascending: false }).limit(1).then(function (r) {
+        var m = (r.data || [])[0], seen = seenMap();
+        if (m && (!seen.dm || new Date(m.created_at) > new Date(seen.dm))) attn.dm = 1;
+      }));
       if (isMember()) {
         jobs.push(Promise.all([
           sb.from('submissions').select('id, number, status').eq('user_id', user.id),
@@ -169,8 +181,9 @@
       return;
     }
     if (isMember()) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/hub' }, '💗 My campaign', attn.n ? h('span', { class: 'dot' }, String(attn.n)) : null));
-    if (isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/admin' }, '👑 Owner', attn.waiting ? h('span', { class: 'dot' }, String(attn.waiting)) : null));
-    navEl.appendChild(h('button', { class: 'pill-btn', type: 'button', onclick: async function () { await sb.auth.signOut(); user = null; isAdmin = false; campaigns = []; loadedUid = null; attn = { n: 0, items: [], waiting: 0 }; drawNav(); go('#/'); } }, 'Sign out'));
+    if (!isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/messages' }, '💬 Messages', attn.dm ? h('span', { class: 'dot' }, '1') : null));
+    if (isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/admin' }, '👑 Owner', attn.waiting + attn.dmAdmin ? h('span', { class: 'dot' }, String(attn.waiting + attn.dmAdmin)) : null));
+    navEl.appendChild(h('button', { class: 'pill-btn', type: 'button', onclick: async function () { await sb.auth.signOut(); user = null; isAdmin = false; campaigns = []; loadedUid = null; attn = { n: 0, items: [], waiting: 0, dm: 0, dmAdmin: 0 }; drawNav(); go('#/'); } }, 'Sign out'));
   }
 
   // ---------- router ----------
@@ -197,6 +210,7 @@
       else if (page === 'reset') viewReset();
       else if (!user) viewLanding();
       else if (page === 'join') await viewJoin();
+      else if (page === 'messages') await viewMessages();
       else if (page === 'hub') await viewHub(parts[1] || 'brief');
       else if (page === 'new') viewNewVideo();
       else if (page === 'video') await viewVideo(parts[1]);
@@ -454,6 +468,28 @@
     try { await sb.functions.invoke('creator-notify', { body: { kind: kind, submission_id: id } }); } catch (e) { /* email is a bonus, the portal still shows everything */ }
   }
 
+  async function notifyDm(creatorId) {
+    try { await sb.functions.invoke('creator-notify', { body: { kind: 'dm', creator_id: creatorId } }); } catch (e) { /* email is a bonus */ }
+  }
+
+  // ---------- private one-on-one messages ----------
+  async function viewMessages() {
+    var r = await sb.from('creator_dm').select('*').eq('creator_id', user.id).order('created_at', { ascending: true });
+    var ms = r.data || [];
+    markSeen('dm');
+    var slot = h('div', {});
+    var f = h('form', { onsubmit: async function (ev) {
+      ev.preventDefault(); var t = clean(f.msg.value, 2000); if (!t) return;
+      var btn = f.querySelector('button.btn'); busy(btn, true, 'Sending…'); setNote(slot, '');
+      var m = await sb.from('creator_dm').insert({ creator_id: user.id, from_admin: false, body: t });
+      if (m.error) { setNote(slot, nice(m.error), 'err'); busy(btn, false, 'Send message'); return; }
+      notifyDm(user.id); route();
+    } }, field('Message to Glutea', h('textarea', { name: 'msg', maxlength: 2000, required: true, placeholder: 'Ask a question or share an update.' })), h('button', { class: 'btn', type: 'submit' }, 'Send message'));
+    render(pageHead('💬 ', 'Messages', 'A private conversation between you and the Glutea team. We answer here and by email.'),
+      h('div', { class: 'panel' }, ms.length ? thread(ms, false) : h('p', { class: 'muted' }, '💬 No messages yet. When we write to you, it will show up here and in your email.'), f, slot),
+      isMember() ? h('p', {}, h('a', { href: '#/hub' }, '← Back to my campaign')) : null);
+  }
+
   function thread(msgs, meIsAdmin) {
     return h('div', { class: 'thread' }, msgs.map(function (m) {
       var mine = meIsAdmin ? m.from_admin : !m.from_admin;
@@ -552,11 +588,36 @@
 
   async function viewAdmin(tab, arg) {
     if (tab === 'video' && arg) return viewAdminVideo(arg);
-    var tabsDef = [['review', '🔍 Review'], ['apps', '📝 Applications'], ['people', '👯 Creators'], ['campaign', '🎯 Campaign']];
-    var tabs = h('div', { class: 'tabs' }, tabsDef.map(function (t) { return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/admin/' + t[0] }, t[1], t[0] === 'review' && attn.waiting ? h('span', { class: 'dot' }, String(attn.waiting)) : null); }));
+    if (tab === 'chat' && arg) return viewAdminChat(arg);
+    var tabsDef = [['review', '🔍 Review'], ['messages', '💬 Messages'], ['apps', '📝 Applications'], ['people', '👯 Creators'], ['campaign', '🎯 Campaign']];
+    var tabs = h('div', { class: 'tabs' }, tabsDef.map(function (t) { return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/admin/' + t[0] }, t[1], (t[0] === 'review' && attn.waiting) ? h('span', { class: 'dot' }, String(attn.waiting)) : (t[0] === 'messages' && attn.dmAdmin) ? h('span', { class: 'dot' }, String(attn.dmAdmin)) : null); }));
     var head = pageHead('👑 Owner ', 'screen');
     var c = adminCampaign();
     var slot = h('div', {});
+
+    if (tab === 'messages') {
+      var rs2 = await Promise.all([
+        sb.rpc('admin_creators'),
+        sb.from('creator_dm').select('creator_id, from_admin, body, created_at').order('created_at', { ascending: false }).limit(1000),
+      ]);
+      var people = rs2[0].data || [], last = {}, seen2 = seenMap();
+      (rs2[1].data || []).forEach(function (m) { if (!last[m.creator_id]) last[m.creator_id] = m; });
+      people.sort(function (a, b) {
+        var la = last[a.user_id], lb = last[b.user_id];
+        if (la && lb) return la.created_at < lb.created_at ? 1 : -1;
+        if (la) return -1; if (lb) return 1;
+        return a.created_at < b.created_at ? 1 : -1;
+      });
+      return render(head, tabs, h('p', { class: 'muted' }, 'Write to any creator one-on-one. They get an email and a notification in the portal.'),
+        people.length ? h('div', { class: 'list' }, people.map(function (c2) {
+          var l = last[c2.user_id], k = 'dm:' + c2.user_id;
+          var unread = !!l && !l.from_admin && (!seen2[k] || new Date(l.created_at) > new Date(seen2[k]));
+          var snippet = l ? (l.from_admin ? 'You: ' : '') + l.body.slice(0, 90) : 'No messages yet';
+          return h('a', { class: 'item', href: '#/admin/chat/' + c2.user_id },
+            h('span', {}, h('b', {}, c2.display_name || c2.email), h('span', { class: 'sub' }, c2.email + (c2.in_campaign ? ' · in campaign' : ' · no campaign yet'), h('br'), snippet)),
+            h('span', { class: 'right' }, unread ? h('span', { class: 'dot' }, '!') : null, l ? h('span', { class: 'small' }, fmtDate(l.created_at)) : null));
+        })) : empty('👯', 'No creator accounts yet.'));
+    }
 
     if (tab === 'apps') {
       var ap = (await sb.from('creator_applications').select('*').order('created_at', { ascending: false })).data || [];
@@ -636,6 +697,30 @@
         var p = names[s.user_id] || {};
         return h('a', { class: 'item', href: '#/admin/video/' + s.id }, h('span', {}, h('b', {}, (p.display_name || 'Creator') + ' · video ' + s.number), h('span', { class: 'sub' }, (campaigns.length > 1 ? ((campaigns.filter(function (x) { return x.id === s.campaign_id; })[0] || {}).name || '') + ' · ' : '') + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram') + ' · ' + fmtDate(s.updated_at) + (s.views !== null ? ' · ' + s.views + ' views' : ''))), pill(s.status));
       })) : empty('🎥', 'No videos yet.'));
+  }
+
+  async function viewAdminChat(uid) {
+    if (!/^[0-9a-f-]{36}$/i.test(uid)) return go('#/admin/messages');
+    var rs = await Promise.all([
+      sb.from('creator_profiles').select('*').eq('user_id', uid).maybeSingle(),
+      sb.from('creator_dm').select('*').eq('creator_id', uid).order('created_at', { ascending: true }),
+    ]);
+    var p = rs[0].data;
+    if (!p) return render(note('Creator not found.', 'err'), h('p', {}, h('a', { href: '#/admin/messages' }, '← Back')));
+    var ms = rs[1].data || [];
+    markSeen('dm:' + uid);
+    var slot = h('div', {});
+    var f = h('form', { onsubmit: async function (ev) {
+      ev.preventDefault(); var t = clean(f.msg.value, 2000); if (!t) return;
+      var btn = f.querySelector('button.btn'); busy(btn, true, 'Sending…'); setNote(slot, '');
+      var m = await sb.from('creator_dm').insert({ creator_id: uid, from_admin: true, body: t });
+      if (m.error) { setNote(slot, nice(m.error), 'err'); busy(btn, false, 'Send message'); return; }
+      notifyDm(uid); route();
+    } }, field('Message', h('textarea', { name: 'msg', maxlength: 2000, required: true, style: 'min-height:130px', placeholder: 'Write to her one-on-one.' })), h('button', { class: 'btn', type: 'submit' }, 'Send message'));
+    render(h('header', { class: 'page page-head' }, h('h1', {}, '💬 ', h('em', {}, p.display_name || 'Creator')), p.instagram ? h('p', { class: 'muted' }, p.instagram) : null),
+      h('div', { class: 'panel' }, ms.length ? thread(ms, true) : h('p', { class: 'muted' }, 'No messages yet. Say hello below.'), f, slot,
+        h('p', { class: 'small' }, '📧 She gets an email and a notification in the portal.')),
+      h('p', {}, h('a', { href: '#/admin/messages' }, '← Back to messages')));
   }
 
   async function viewAdminVideo(id) {
