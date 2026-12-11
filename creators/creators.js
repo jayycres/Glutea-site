@@ -440,7 +440,7 @@
         c.brief ? richText(c.brief) : null),
       h('div', { class: 'panel pink thanks' },
         h('h2', {}, '💗 Thank you for being here'),
-        h('p', { class: 'lead' }, 'You are helping us launch Glutea, a small, independent app built for women who want to train their glutes and understand their bodies. Thank you for the time and care you put into your content. It means a lot to us.'),
+        h('p', { class: 'lead' }, 'You are helping us launch Glutea, a small, independent app built for women who want to train smarter, with a focus on glutes, and understand their bodies. Thank you for the time and care you put into your content. It means a lot to us.'),
         h('ul', {}, [
           h('li', {}, h('b', {}, 'Where this is going. '), 'We are building Glutea in the open, with real women using it. What you create is the first look many people will get of the app, and your honest take shapes how we grow.'),
           h('li', {}, h('b', {}, 'Future campaigns. '), 'If this campaign goes well, we plan to keep working with the creators who made it great, with more Reels, longer partnerships and first pick of new collabs. We cannot promise anything yet, but we remember who showed up.'),
