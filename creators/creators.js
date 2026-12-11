@@ -491,7 +491,7 @@
   function appTour() {
     function tag(t) { return h('span', { class: 'tag ' + (t === 'Free' ? 'tag-free' : t === 'Membership' ? 'tag-member' : 'tag-both') }, t === 'Free' ? '✅ Free' : t === 'Membership' ? '⭐ Membership' : '✅ Free + ⭐ Membership'); }
     function shot(s) {
-      return h('div', { class: 'panel shot' },
+      return h('div', { class: 'panel shot', 'data-kind': s.tag === 'Free' ? 'free' : s.tag === 'Membership' ? 'member' : 'both' },
         h('img', { class: 'shot-img', src: 'app/' + s.img + '.jpg', alt: s.title + ' screen of the Glutea app', width: '280', height: String(s.h || 608), loading: 'lazy' }),
         h('div', { class: 'shot-body' },
           tag(s.tag), h('h3', {}, s.title),
@@ -499,6 +499,31 @@
           h('p', { class: 'small' }, h('b', {}, 'Free or member: '), s.free),
           h('b', { class: 't' }, '🎬 Ideas'), h('ul', {}, s.ideas.map(function (x) { return h('li', {}, x); }))));
     }
+    var shotsBox = h('div', { class: 'shots' },
+      h('h2', { class: 'sec-h', 'data-head': '1' }, '✅ Start with the free parts'),
+      APP_SCREENS.filter(function (s) { return s.sec === 'free'; }).map(shot),
+      h('h2', { class: 'sec-h', 'data-head': '1' }, '⭐ What is behind membership'),
+      h('p', { class: 'small', 'data-head': '1' }, 'These are the screens that make people want the full app. Show what each one does for you.'),
+      APP_SCREENS.filter(function (s) { return s.sec === 'member'; }).map(shot));
+    var countEl = h('span', { class: 'small' }, '');
+    var btns = {};
+    function applyFilter(f) {
+      var n = 0;
+      Array.prototype.forEach.call(shotsBox.children, function (el) {
+        if (el.getAttribute('data-head')) { el.hidden = f !== 'all'; return; }
+        var kind = el.getAttribute('data-kind');
+        var show = f === 'all' || (f === 'free' && (kind === 'free' || kind === 'both')) || (f === 'member' && (kind === 'member' || kind === 'both'));
+        el.hidden = !show; if (show) n++;
+      });
+      Object.keys(btns).forEach(function (k) { btns[k].className = 'pill-btn' + (k === f ? ' on' : ''); });
+      countEl.textContent = n + ' screens';
+    }
+    var filterBar = h('div', { class: 'filterbar' },
+      [['all', 'All'], ['free', '✅ Free'], ['member', '⭐ Membership']].map(function (x) {
+        btns[x[0]] = h('button', { class: 'pill-btn', type: 'button', onclick: function () { applyFilter(x[0]); } }, x[1]);
+        return btns[x[0]];
+      }), countEl);
+    applyFilter('all');
     return h('div', {},
       h('div', { class: 'panel pink' },
         h('h2', {}, '📱 Talking about the app'),
@@ -511,11 +536,8 @@
         ),
         h('p', { class: 'small' }, 'New members may get a 7-day free trial (one per Apple ID). The price shown in the app is the real one, so please do not quote a price. You get a free membership, so use the member screens yourself.')),
       h('div', { class: 'callout' }, h('b', { class: 't' }, '🎯 A simple video shape'), h('p', {}, '1. Hook (one line). 2. Show the free part: open the app and start your workout. 3. Show one member screen and say what it does for you. 4. End with "free to download, the rest is in the membership."')),
-      h('h2', { class: 'sec-h' }, '✅ Start with the free parts'),
-      APP_SCREENS.filter(function (s) { return s.sec === 'free'; }).map(shot),
-      h('h2', { class: 'sec-h' }, '⭐ What is behind membership'),
-      h('p', { class: 'small' }, 'These are the screens that make people want the full app. Show what each one does for you.'),
-      APP_SCREENS.filter(function (s) { return s.sec === 'member'; }).map(shot),
+      filterBar,
+      shotsBox,
       h('p', { class: 'small' }, 'Need a different screen or a screen recording? ', h('a', { href: '#/messages' }, 'Message us'), ' and we will send it.'),
       h('div', { class: 'callout warn' }, h('b', { class: 't' }, '⚠️ Please keep it honest'), h('ul', {}, [
         'No medical claims: Glutea does not diagnose or treat anything, and the health checks and assistant are general information.',

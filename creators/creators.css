@@ -150,3 +150,7 @@ img, svg, video { max-width: 100%; }
 @media (max-width: 640px) { .two { grid-template-columns: 1fr; } .panel.shot { grid-template-columns: 1fr; } .shot-img { max-width: 200px; margin: 0 auto; } }
 
 .sec-h { margin: 26px 0 8px; font-size: 20px; }
+
+.filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
+.filterbar .small { margin-left: 4px; }
+.shots [hidden] { display: none !important; }
