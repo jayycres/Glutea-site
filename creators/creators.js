@@ -438,6 +438,14 @@
         c.summary ? h('p', { class: 'lead' }, c.summary) : null,
         h('div', { class: 'chips' }, c.suggested_length ? h('span', { class: 'chip' }, '⏱️ ' + c.suggested_length) : null, c.due_note ? h('span', { class: 'chip' }, '📅 ' + c.due_note) : null),
         c.brief ? richText(c.brief) : null),
+      h('div', { class: 'panel pink thanks' },
+        h('h2', {}, '💗 Thank you for being here'),
+        h('p', { class: 'lead' }, 'You are helping us launch Glutea, a small, independent app built for women who want to train their glutes and understand their bodies. Thank you for the time and care you put into your content. It means a lot to us.'),
+        h('ul', {}, [
+          h('li', {}, h('b', {}, 'Where this is going. '), 'We are building Glutea in the open, with real women using it. What you create is the first look many people will get of the app, and your honest take shapes how we grow.'),
+          h('li', {}, h('b', {}, 'Future campaigns. '), 'If this campaign goes well, we plan to keep working with the creators who made it great, with more Reels, longer partnerships and first pick of new collabs. We cannot promise anything yet, but we remember who showed up.'),
+          h('li', {}, h('b', {}, 'Your own code. '), 'We are working on personal creator codes. When someone downloads the app and uses your code, you could earn a share of the sale. This is not set in stone yet, and we will share the details with you before anything starts.')]),
+        h('p', {}, 'Make it yours, make it real, and have fun with it. We cannot wait to see it. 🍑')),
       h('div', { class: 'callout' }, h('b', { class: 't' }, '⚠️ Before you film'), h('p', {}, 'Read the Guide, especially the health and disclosure rules. If you are not sure about something, send us your draft and ask.')),
       h('p', {}, h('a', { class: 'btn', href: '#/hub/guide' }, '💡 Open the guide'), ' ', h('a', { class: 'pill-btn', href: '#/new' }, 'Send a draft')));
   }

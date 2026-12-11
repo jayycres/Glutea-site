@@ -154,3 +154,5 @@ img, svg, video { max-width: 100%; }
 .filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
 .filterbar .small { margin-left: 4px; }
 .shots [hidden] { display: none !important; }
+
+.thanks ul { padding-left: 20px; margin: 8px 0; } .thanks li { margin: 8px 0; }
