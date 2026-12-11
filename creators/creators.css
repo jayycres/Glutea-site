@@ -138,3 +138,15 @@ img, svg, video { max-width: 100%; }
 .tabs .pill-btn:hover { background: #fff; color: var(--deep); }
 .tabs .pill-btn.on { background: linear-gradient(135deg, var(--pink2), var(--pink)); color: #fff; box-shadow: 0 3px 9px rgba(224, 69, 127, .25); }
 .dot { min-width: 17px; height: 17px; padding: 0 5px; font-size: 11px; box-shadow: 0 0 0 2px rgba(255, 59, 122, .18); }
+
+/* The app tab: screenshots with what is free and what is membership */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.two h3 { margin: 6px 0; } .two ul { margin: 0; padding-left: 20px; }
+.panel.shot { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.shot-img { width: 100%; max-width: 220px; height: auto; border-radius: 22px; border: 2px solid var(--soft); box-shadow: 0 10px 24px rgba(224, 69, 127, .14); background: var(--soft2); }
+.shot-body { min-width: 0; overflow-wrap: anywhere; } .shot-body h3 { margin: 8px 0 6px; } .shot-body ul { padding-left: 20px; margin: 6px 0 0; }
+.tag { display: inline-block; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; }
+.tag-free { background: var(--mint); color: #1E6B4B; } .tag-member { background: var(--gold); color: #7A5200; } .tag-both { background: var(--lilac); color: #5B3BA0; }
+@media (max-width: 640px) { .two { grid-template-columns: 1fr; } .panel.shot { grid-template-columns: 1fr; } .shot-img { max-width: 200px; margin: 0 auto; } }
+
+.sec-h { margin: 26px 0 8px; font-size: 20px; }

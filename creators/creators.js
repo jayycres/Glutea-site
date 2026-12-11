@@ -413,7 +413,7 @@
     var c = curCampaign();
     if (!c) return viewJoin();
     var tabs = h('div', { class: 'tabs' },
-      [['brief', '📋 Brief'], ['guide', '💡 Guide'], ['videos', '🎬 My videos']].map(function (t) {
+      [['brief', '📋 Brief'], ['guide', '💡 Guide'], ['app', '📱 The app'], ['videos', '🎬 My videos']].map(function (t) {
         return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/hub/' + t[0] }, t[1], t[0] === 'videos' && attn.n ? h('span', { class: 'dot' }, String(attn.n)) : null);
       }));
     var head = h('header', { class: 'page page-head' }, h('h1', {}, '💗 ', c.name),
@@ -422,6 +422,7 @@
     if (tab === 'guide') {
       return render(head, banner, tabs, await guideBlock(false));
     }
+    if (tab === 'app') return render(head, banner, tabs, appTour());
     if (tab === 'videos') {
       var r = await sb.from('submissions').select('*').eq('campaign_id', c.id).eq('user_id', user.id).order('number', { ascending: true }).order('created_at', { ascending: true });
       var list = r.data || [];
@@ -439,6 +440,88 @@
         c.brief ? richText(c.brief) : null),
       h('div', { class: 'callout' }, h('b', { class: 't' }, '⚠️ Before you film'), h('p', {}, 'Read the Guide, especially the health and disclosure rules. If you are not sure about something, send us your draft and ask.')),
       h('p', {}, h('a', { class: 'btn', href: '#/hub/guide' }, '💡 Open the guide'), ' ', h('a', { class: 'pill-btn', href: '#/new' }, 'Send a draft')));
+  }
+
+
+  // ---------- "The app" tab: what is free, what is behind membership, and what to film ----------
+  var APP_SCREENS = [
+    { sec: 'free', img: 'today', tag: 'Free', title: 'Your workout, ready', see: 'The Today screen: a glute workout ready to start, a quote of the day, and quick check-ins for sleep, mind, body, fuel and training.',
+      free: 'Your first workout each week is free, at the gym or at home. No account needed.',
+      ideas: ['"Open Glutea with me": show the screen, tap Start workout, film your first set.', 'A 5-minute glute session with the "just 5 minutes" button.'] },
+    { sec: 'free', img: 'workout', h: 578, tag: 'Free', title: 'Log every set', see: 'Inside a workout: how you feel today, each exercise with a Watch button for the how-to video, sets and reps, and "Log weight" so your numbers are saved.',
+      free: 'Free for your first workout. Members get this for every training day, plus the plate calculator button (top right).',
+      ideas: ['Film a set, then log the weight on screen.', '"Stop about 3 reps before you can\'t do another": show how the app coaches effort.'] },
+    { sec: 'free', img: 'cycle', tag: 'Free', title: 'Train with your cycle (optional)', see: 'Cycle Sync: your cycle day and phase, a heads-up before your period, a quick way to log how you feel, and a recovery check that can suggest an easier day.',
+      free: 'Cycle and period tracking with phases is free. It is optional, so the app works whether or not you track a cycle.',
+      ideas: ['"How I train in each phase": your own experience, in your words.', 'A day your body asked for an easier session, and what you did.'] },
+    { sec: 'free', img: 'progress', tag: 'Free', title: 'Celebrate every win', see: 'Progress: your level, streaks, workouts done, personal records, plus weight and lift tracking.',
+      free: 'Progress tracking is free.',
+      ideas: ['Your streak, level and best lifts after a few weeks.', 'Logging a heavy set and seeing the personal record appear.'] },
+    { sec: 'free', img: 'ask', tag: 'Free + Membership', title: 'Ask anything', see: 'A friendly assistant for training, recovery and cycle questions, in English or Spanish, typing or talking. A switch lets it use your recent logs and workouts.',
+      free: 'A few questions a week are free. Members get up to 30 a day.',
+      ideas: ['Ask it real questions on camera ("How do I grow my glutes faster?", "Should I train on my period?") and react to the answer.', 'Say it is general information, not medical advice.'] },
+    { sec: 'member', img: 'program', tag: 'Membership', title: 'A plan for every level', see: 'Your program: pick beginner, intermediate or advanced, gym, private gym or home, and your training days.',
+      free: 'Free: the first workout. Membership: the whole plan, with a fresh routine every 2 weeks.',
+      ideas: ['"My glute week in Glutea": show your plan and your days.', 'Gym or home: how the plan changes when you pick each.'] },
+    { sec: 'member', img: 'plan', h: 578, tag: 'Membership', title: 'Every training day, planned', see: 'Your training days (you choose which) and every workout in the week: focus muscles, number of exercises, how long it takes, and sets and reps for each move with a Watch button.',
+      free: 'Membership unlocks every training day. Free covers the first workout only.',
+      ideas: ['Walk through your whole week: "Tuesday quads and hamstrings, Wednesday glutes..."', '"What a 4-day glute split looks like" using your own plan.'] },
+    { sec: 'member', img: 'library', h: 578, tag: 'Membership', title: 'The exercise library', see: 'Every exercise grouped by muscle: glutes (43), hamstrings (39), quads (37), calves, inner and outer thighs, plus core, upper body and home. Filter by gear: bands, dumbbells, machines, cables, barbell or bodyweight.',
+      free: 'Free shows a few top picks per muscle. Members get every exercise with how-to guides.',
+      ideas: ['"Every glute exercise in one app": scroll the list and pick your favorites.', 'Pick a piece of gear (bands or dumbbells) and show what the app suggests.'] },
+    { sec: 'member', img: 'learn', h: 578, tag: 'Membership', title: 'Build your own workout', see: 'The Learn tab: the coach builds a plan from a few questions, you can create your own workout and split, open the muscle guide, and find home workout gear with shopping links.',
+      free: 'The muscle guide is free. The plan builder, your own workout builder and the home gear guide are for members.',
+      ideas: ['"I built my own leg day in the app": show choosing the exercises.', 'Home gym haul: show the gear guide for a small budget setup.'] },
+    { sec: 'member', img: 'ready', h: 578, tag: 'Membership', title: 'Ready-made home workouts', see: 'Full home workouts you can follow: glutes and legs, core, upper body, full body and quick sessions, each with minutes and number of moves.',
+      free: 'Members only.',
+      ideas: ['"A 25-minute no-gear glute workout" done with the app on screen.', 'A quick one on a busy day using the Quick category.'] },
+    { sec: 'member', img: 'plate', h: 578, tag: 'Membership', title: 'Plate calculator', see: 'Type the weight you want to lift and it shows which plates go on each side of the bar, with a picture. Works in lb or kg and with different bars.',
+      free: 'Members only.',
+      ideas: ['"No more gym math": load the bar for hip thrusts using the screen.', 'Show a beginner loading a barbell for the first time.'] },
+    { sec: 'member', img: 'insights', tag: 'Membership', title: 'See your patterns', see: 'Insights from your own logs: days logged, cycle length and workouts, so you can see how you feel in each phase.',
+      free: 'Members only.',
+      ideas: ['"What a month of logging showed me" using your own screen.', 'Your energy and training on different days of your cycle.'] },
+    { sec: 'member', img: 'health', h: 578, tag: 'Membership', title: 'Health checks', see: 'Short question sets on topics like cycle changes, heavy periods, PMS, PCOS signs, thyroid signs and perimenopause. They look for common signs and are not a diagnosis.',
+      free: 'Members only.',
+      ideas: ['"Something I never knew to check": take one check on camera and share how it felt.', 'Always say: it is not a diagnosis, and talk to a doctor about any concern. Do not say the app detects or diagnoses a condition.'] },
+    { sec: 'member', img: 'scan', h: 578, tag: 'Membership', title: 'Body scan', see: 'Three photos (front, side, back) give a rough range and your trend over time. Progress photos stay on the phone and are never uploaded.',
+      free: 'Members only.',
+      ideas: ['Show the privacy point: photos stay on your phone.', 'Describe it as an estimate, not a measurement, and never promise a result.'] }
+  ];
+  function appTour() {
+    function tag(t) { return h('span', { class: 'tag ' + (t === 'Free' ? 'tag-free' : t === 'Membership' ? 'tag-member' : 'tag-both') }, t === 'Free' ? '✅ Free' : t === 'Membership' ? '⭐ Membership' : '✅ Free + ⭐ Membership'); }
+    function shot(s) {
+      return h('div', { class: 'panel shot' },
+        h('img', { class: 'shot-img', src: 'app/' + s.img + '.jpg', alt: s.title + ' screen of the Glutea app', width: '280', height: String(s.h || 608), loading: 'lazy' }),
+        h('div', { class: 'shot-body' },
+          tag(s.tag), h('h3', {}, s.title),
+          h('p', {}, s.see),
+          h('p', { class: 'small' }, h('b', {}, 'Free or member: '), s.free),
+          h('b', { class: 't' }, '🎬 Ideas'), h('ul', {}, s.ideas.map(function (x) { return h('li', {}, x); }))));
+    }
+    return h('div', {},
+      h('div', { class: 'panel pink' },
+        h('h2', {}, '📱 Talking about the app'),
+        h('p', { class: 'lead' }, 'Glutea is free to download, and you get a real workout for free. The rest of the plan and the extra tools are part of a membership. The strongest content shows the free part first, then the member screens that make people want more.'),
+        h('div', { class: 'two' },
+          h('div', {}, h('h3', {}, '✅ Free'), h('ul', {}, [
+            'Download, no account needed', 'Your first workout each week (gym or home)', 'Cycle and period tracking with phases (optional)', 'Daily check-ins and the muscle guide', 'Progress tracking: streaks, levels and records', 'A few assistant questions each week'].map(function (x) { return h('li', {}, x); }))),
+          h('div', {}, h('h3', {}, '⭐ Membership'), h('ul', {}, [
+            'Every training day of your plan', 'All exercises, how-to guides and your own workout builder', 'Ready-made home workouts, the home gear guide and the plate calculator', 'Cycle insights and health checks', 'AI body scan (an estimate from photos)', 'Up to 30 assistant questions a day'].map(function (x) { return h('li', {}, x); }))),
+        ),
+        h('p', { class: 'small' }, 'New members may get a 7-day free trial (one per Apple ID). The price shown in the app is the real one, so please do not quote a price. You get a free membership, so use the member screens yourself.')),
+      h('div', { class: 'callout' }, h('b', { class: 't' }, '🎯 A simple video shape'), h('p', {}, '1. Hook (one line). 2. Show the free part: open the app and start your workout. 3. Show one member screen and say what it does for you. 4. End with "free to download, the rest is in the membership."')),
+      h('h2', { class: 'sec-h' }, '✅ Start with the free parts'),
+      APP_SCREENS.filter(function (s) { return s.sec === 'free'; }).map(shot),
+      h('h2', { class: 'sec-h' }, '⭐ What is behind membership'),
+      h('p', { class: 'small' }, 'These are the screens that make people want the full app. Show what each one does for you.'),
+      APP_SCREENS.filter(function (s) { return s.sec === 'member'; }).map(shot),
+      h('p', { class: 'small' }, 'Need a different screen or a screen recording? ', h('a', { href: '#/messages' }, 'Message us'), ' and we will send it.'),
+      h('div', { class: 'callout warn' }, h('b', { class: 't' }, '⚠️ Please keep it honest'), h('ul', {}, [
+        'No medical claims: Glutea does not diagnose or treat anything, and the health checks and assistant are general information.',
+        'No weight-loss promises or before and after claims. The body scan is an estimate.',
+        'Cycle tracking is optional. Never suggest everyone needs it.',
+        'Use the Collab and paid-partnership label on every post.'].map(function (x) { return h('li', {}, x); }))));
   }
 
   function viewNewVideo() {
