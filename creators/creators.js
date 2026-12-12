@@ -447,7 +447,13 @@
           h('li', {}, h('b', {}, 'Your own code. '), 'We are working on personal creator codes. When someone downloads the app and uses your code, you could earn a share of the sale. This is not set in stone yet, and we will share the details with you before anything starts.')]),
         h('p', {}, 'Make it yours, make it real, and have fun with it. We cannot wait to see it. 🍑')),
       h('div', { class: 'callout' }, h('b', { class: 't' }, '⚠️ Before you film'), h('p', {}, 'Read the Guide, especially the health and disclosure rules. If you are not sure about something, send us your draft and ask.')),
-      h('p', {}, h('a', { class: 'btn', href: '#/hub/guide' }, '💡 Open the guide'), ' ', h('a', { class: 'pill-btn', href: '#/new' }, 'Send a draft')));
+      h('p', {}, h('a', { class: 'btn', href: '#/hub/guide' }, '💡 Open the guide'), ' ', h('a', { class: 'pill-btn', href: '#/new' }, 'Send a draft')),
+      h('div', { class: 'panel' },
+        h('h2', {}, '🎥 Optional: tips for Reels that get seen'),
+        h('p', {}, 'Not sure how to make your Reel stand out? This video explains why some Instagram Reels take off and most do not: how to hook people in the first seconds, how to start a conversation, and the hook, itch and payoff structure. It is not required. It is just here if you want some guidance before you film.'),
+        h('p', {}, h('a', { class: 'btn', href: 'https://www.youtube.com/watch?v=s8602PzsUtE', target: '_blank', rel: 'noopener noreferrer' }, '▶️ Watch the video'), ' ',
+          h('a', { class: 'pill-btn', href: 'Glutea-Reel-Tips.pdf', target: '_blank', rel: 'noopener' }, '📄 Read the 3-minute summary (PDF)')),
+        h('p', { class: 'small' }, 'These are one creator\'s views, not guarantees. Our health and disclosure rules in the Guide still apply, including no weight-loss or medical claims.')));
   }
 
 
@@ -722,6 +728,7 @@
         return a.created_at < b.created_at ? 1 : -1;
       });
       return render(head, tabs, h('p', { class: 'muted' }, 'Write to any creator one-on-one. They get an email and a notification in the portal.'),
+        people.length ? broadcastPanel(people) : null,
         people.length ? h('div', { class: 'list' }, people.map(function (c2) {
           var l = last[c2.user_id], k = 'dm:' + c2.user_id;
           var unread = !!l && !l.from_admin && (!seen2[k] || new Date(l.created_at) > new Date(seen2[k]));
@@ -810,6 +817,46 @@
         var p = names[s.user_id] || {};
         return h('a', { class: 'item', href: '#/admin/video/' + s.id }, h('span', {}, h('b', {}, (p.display_name || 'Creator') + ' · video ' + s.number), h('span', { class: 'sub' }, (campaigns.length > 1 ? ((campaigns.filter(function (x) { return x.id === s.campaign_id; })[0] || {}).name || '') + ' · ' : '') + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram') + ' · ' + fmtDate(s.updated_at) + (s.views !== null ? ' · ' + s.views + ' views' : ''))), pill(s.status));
       })) : empty('🎥', 'No videos yet.'));
+  }
+
+  // One message to many creators at once. Each creator gets it in their own private thread (and an email), so replies stay one-on-one.
+  function broadcastPanel(people) {
+    var boxes = {}, status = h('div', {}), count = h('span', { class: 'small' }, '0 selected'), armed = false;
+    function chosen() { return people.filter(function (p) { return boxes[p.user_id].checked; }); }
+    function refresh() { var n = chosen().length; count.textContent = n + ' selected'; armed = false; send.textContent = n ? 'Send to ' + n + ' creator' + (n === 1 ? '' : 's') : 'Send'; send.disabled = !n; }
+    function setAll(fn) { people.forEach(function (p) { boxes[p.user_id].checked = fn(p); }); refresh(); }
+    var rows = people.map(function (p) {
+      var cb = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px', onchange: refresh }); boxes[p.user_id] = cb;
+      return h('label', { class: 'item', style: 'cursor:pointer' }, h('span', {}, cb, h('b', {}, p.display_name || p.email), h('span', { class: 'sub' }, p.email + (p.in_campaign ? ' · in campaign' : ' · no campaign yet'))));
+    });
+    var ta = h('textarea', { maxlength: 2000, style: 'min-height:130px', placeholder: 'Hi {name}, ...' });
+    var send = h('button', { class: 'btn', type: 'button', disabled: true, onclick: async function () {
+      var t = clean(ta.value, 2000), sel = chosen();
+      if (!t) { setNote(status, 'Write a message first.', 'err'); return; }
+      if (!sel.length) return;
+      if (!armed) { armed = true; send.textContent = 'Tap again to confirm: send to ' + sel.length; setNote(status, 'Check the message and the names. Nothing is sent until you tap again.'); return; }
+      busy(send, true, 'Sending…'); setNote(status, '');
+      var okIds = [], failed = 0;
+      for (var i = 0; i < sel.length; i++) {
+        var first = ((sel[i].display_name || '').trim().split(/\s+/)[0]) || 'there';
+        var body = t.replace(/\{name\}/gi, first).slice(0, 2000);
+        var ins = await sb.from('creator_dm').insert({ creator_id: sel[i].user_id, from_admin: true, body: body });
+        if (ins.error) { failed++; continue; }
+        okIds.push(sel[i].user_id);
+        await notifyDm(sel[i].user_id);
+      }
+      busy(send, false); refresh();
+      if (okIds.length) { ta.value = ''; setAll(function () { return false; }); }
+      setNote(status, 'Sent to ' + okIds.length + ' creator' + (okIds.length === 1 ? '' : 's') + (failed ? '. ' + failed + ' failed, try those again.' : '. Each one also gets an email.'), failed ? 'err' : 'ok');
+    } }, 'Send');
+    return h('div', { class: 'panel' },
+      h('h3', {}, '📣 Send one message to several creators'),
+      h('p', { class: 'small' }, 'Pick who gets it. Each creator receives it in her own private thread, so replies stay one-on-one. Type {name} to start with her first name.'),
+      h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: function () { setAll(function () { return true; }); } }, 'Select all'), ' ',
+        h('button', { class: 'pill-btn', type: 'button', onclick: function () { setAll(function (p) { return p.in_campaign; }); } }, 'In campaign only'), ' ',
+        h('button', { class: 'pill-btn', type: 'button', onclick: function () { setAll(function () { return false; }); } }, 'Clear'), ' ', count),
+      h('div', { class: 'list' }, rows),
+      field('Message', ta), send, status);
   }
 
   async function viewAdminChat(uid) {
