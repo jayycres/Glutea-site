@@ -448,12 +448,40 @@
         h('p', {}, 'Make it yours, make it real, and have fun with it. We cannot wait to see it. 🍑')),
       h('div', { class: 'callout' }, h('b', { class: 't' }, '⚠️ Before you film'), h('p', {}, 'Read the Guide, especially the health and disclosure rules. If you are not sure about something, send us your draft and ask.')),
       h('p', {}, h('a', { class: 'btn', href: '#/hub/guide' }, '💡 Open the guide'), ' ', h('a', { class: 'pill-btn', href: '#/new' }, 'Send a draft')),
-      h('div', { class: 'panel' },
-        h('h2', {}, '🎥 Optional: tips for Reels that get seen'),
-        h('p', {}, 'Not sure how to make your Reel stand out? This video explains why some Instagram Reels take off and most do not: how to hook people in the first seconds, how to start a conversation, and the hook, itch and payoff structure. It is not required. It is just here if you want some guidance before you film.'),
-        h('p', {}, h('a', { class: 'btn', href: 'https://www.youtube.com/watch?v=s8602PzsUtE', target: '_blank', rel: 'noopener noreferrer' }, '▶️ Watch the video'), ' ',
-          h('a', { class: 'pill-btn', href: 'Glutea-Reel-Tips.pdf', target: '_blank', rel: 'noopener' }, '📄 Read the 3-minute summary (PDF)')),
-        h('p', { class: 'small' }, 'These are one creator\'s views, not guarantees. Our health and disclosure rules in the Guide still apply, including no weight-loss or medical claims.')));
+      reelTips());
+  }
+
+
+  // Optional video lesson, played right on the page. Nothing from YouTube loads until she taps play.
+  function reelTips() {
+    var VID = 's8602PzsUtE';
+    var wrap = h('div', { class: 'video-wrap' });
+    function cover() {
+      wrap.textContent = '';
+      wrap.appendChild(h('button', { class: 'video-cover', type: 'button', 'aria-label': 'Play the video: Reel tips', onclick: function () { play(0); } },
+        h('img', { src: '/assets/wordmark.png', alt: 'Glutea' }),
+        h('span', { class: 'play' }, '▶'),
+        h('span', { class: 'cap' }, 'Watch now for more tips')));
+    }
+    function play(start) {
+      wrap.textContent = '';
+      wrap.appendChild(h('iframe', {
+        src: 'https://www.youtube-nocookie.com/embed/' + VID + '?rel=0&autoplay=1&start=' + start,
+        title: 'Why some Instagram Reels explode (and most do not)',
+        allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: true,
+        referrerpolicy: 'strict-origin-when-cross-origin' }));
+    }
+    cover();
+    return h('div', { class: 'panel' },
+      h('h2', {}, '🎥 Optional: tips for Reels that get seen'),
+      h('p', {}, 'Not sure how to make your Reel stand out? This video explains why some Instagram Reels take off and most do not: hooking people in the first seconds, starting a conversation, and why videos work. It is not required. It is just here if you want some guidance before you film.'),
+      h('p', {}, h('b', {}, 'Short on time? '), 'The most useful part starts at about 18:00, where she explains the three moments every strong video has: ', h('b', {}, 'hook, itch and payoff'), '. About 6 minutes.'),
+      h('p', {}, h('button', { class: 'btn', type: 'button', onclick: function () { play(1076); } }, '⏩ Play the 3 key moments (from 18:00)'), ' ',
+        h('button', { class: 'pill-btn', type: 'button', onclick: function () { play(0); } }, '▶️ Play the whole video')),
+      wrap,
+      h('p', {}, h('a', { class: 'pill-btn', href: 'Glutea-Reel-Tips.pdf', target: '_blank', rel: 'noopener' }, '📄 Or read the 3-minute summary (PDF)'), ' ',
+        h('a', { class: 'small', href: 'https://www.youtube.com/watch?v=' + VID + '&t=1076s', target: '_blank', rel: 'noopener noreferrer' }, 'Open on YouTube instead')),
+      h('p', { class: 'small' }, 'Playing the video loads it from YouTube. These are one creator\'s views, not guarantees. Our health and disclosure rules in the Guide still apply, including no weight-loss or medical claims.'));
   }
 
 

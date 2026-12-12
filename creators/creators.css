@@ -156,3 +156,13 @@ img, svg, video { max-width: 100%; }
 .shots [hidden] { display: none !important; }
 
 .thanks ul { padding-left: 20px; margin: 8px 0; } .thanks li { margin: 8px 0; }
+
+/* Optional Reel-tips video: plays on the page */
+.video-wrap { position: relative; aspect-ratio: 16 / 9; max-width: 100%; margin: 4px 0 12px; border-radius: 12px; overflow: hidden; background: #000; }
+.video-wrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.video-cover { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 12px;
+  background: linear-gradient(160deg, #fff 0%, #fde8f0 100%); font: inherit; }
+.video-cover img { width: min(55%, 260px); height: auto; }
+.video-cover .play { width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg, #f48fb1, #d94a82); color: #fff; font-size: 22px; display: flex; align-items: center; justify-content: center; padding-left: 4px; box-shadow: 0 6px 16px rgba(217, 74, 130, .35); }
+.video-cover .cap { color: #b03a6b; font-weight: 700; font-size: 15px; }
+.video-cover:hover .play, .video-cover:focus-visible .play { transform: scale(1.06); }
