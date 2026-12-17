@@ -55,6 +55,11 @@
     return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text || url);
   }
   function fmtDate(x) { try { return new Date(x).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch (e) { return ''; } }
+  function statusLine(p) {
+    var t = p.in_campaign ? '✅ In campaign' : '⏳ Account only, not in campaign yet';
+    if (p.last_sign_in_at) t += ' · last signed in ' + fmtDate(p.last_sign_in_at);
+    return t;
+  }
   function fmtTime(x) { try { return new Date(x).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
   function note(text, kind) { return h('div', { class: 'msg' + (kind ? ' ' + kind : ''), role: kind === 'err' ? 'alert' : 'status' }, text); }
   function setNote(slot, text, kind) { slot.textContent = ''; if (text) slot.appendChild(note(text, kind)); }
@@ -762,7 +767,7 @@
           var unread = !!l && !l.from_admin && (!seen2[k] || new Date(l.created_at) > new Date(seen2[k]));
           var snippet = l ? (l.from_admin ? 'You: ' : '') + l.body.slice(0, 90) : 'No messages yet';
           return h('a', { class: 'item', href: '#/admin/chat/' + c2.user_id },
-            h('span', {}, h('b', {}, c2.display_name || c2.email), h('span', { class: 'sub' }, c2.email + (c2.in_campaign ? ' · in campaign' : ' · no campaign yet'), h('br'), snippet)),
+            h('span', {}, h('b', {}, c2.display_name || c2.email), h('span', { class: 'sub' }, c2.email, h('br'), statusLine(c2), h('br'), snippet)),
             h('span', { class: 'right' }, unread ? h('span', { class: 'dot' }, '!') : null, l ? h('span', { class: 'small' }, fmtDate(l.created_at)) : null));
         })) : empty('👯', 'No creator accounts yet.'));
     }
@@ -855,7 +860,7 @@
     function setAll(fn) { people.forEach(function (p) { boxes[p.user_id].checked = fn(p); }); refresh(); }
     var rows = people.map(function (p) {
       var cb = h('input', { type: 'checkbox', style: 'width:auto;margin-right:8px', onchange: refresh }); boxes[p.user_id] = cb;
-      return h('label', { class: 'item', style: 'cursor:pointer' }, h('span', {}, cb, h('b', {}, p.display_name || p.email), h('span', { class: 'sub' }, p.email + (p.in_campaign ? ' · in campaign' : ' · no campaign yet'))));
+      return h('label', { class: 'item', style: 'cursor:pointer' }, h('span', {}, cb, h('b', {}, p.display_name || p.email), h('span', { class: 'sub' }, p.email + ' · ' + statusLine(p))));
     });
     var ta = h('textarea', { maxlength: 2000, style: 'min-height:130px', placeholder: 'Hi {name}, ...' });
     var send = h('button', { class: 'btn', type: 'button', disabled: true, onclick: async function () {
