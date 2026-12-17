@@ -58,6 +58,12 @@
   function statusLine(p) {
     var t = p.in_campaign ? '✅ In campaign' : '⏳ Account only, not in campaign yet';
     if (p.last_sign_in_at) t += ' · last signed in ' + fmtDate(p.last_sign_in_at);
+    if (p.assistant_questions !== undefined) {
+      var q = Number(p.assistant_questions) || 0, sc = Number(p.body_scans) || 0;
+      if (q || sc || p.last_backup_at) {
+        t += ' · 📱 used the app: ' + q + ' assistant question' + (q === 1 ? '' : 's') + ', ' + sc + ' scan' + (sc === 1 ? '' : 's') + (p.last_backup_at ? ', backup ' + fmtDate(p.last_backup_at) : '');
+      } else t += ' · no app activity seen';
+    }
     return t;
   }
   function fmtTime(x) { try { return new Date(x).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
