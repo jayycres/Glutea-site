@@ -37,9 +37,18 @@
     if (Array.isArray(kid)) { kid.forEach(function (k) { add(el, k); }); return; }
     el.appendChild(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
+  var curPage = '';
+  function profileCta() {
+    var done = profile && profile.avatar_path && profile.bio;
+    return h('div', { class: 'profile-cta' },
+      h('span', {}, h('b', {}, done ? '🙋‍♀️ Your creator profile' : '🙋‍♀️ Add your photo and bio'),
+        h('small', {}, done ? 'Update your photo, bio and handles any time.' : 'Show your face and links, and get featured on the Glutea Creators page.')),
+      h('a', { class: 'btn', href: '#/profile' }, done ? 'Edit my profile' : 'Set up my profile'));
+  }
   function render() {
     clearTimeout(skTimer);
     appEl.textContent = '';
+    if (user && !isAdmin && curPage !== 'profile' && curPage !== 'reset') add(appEl, profileCta());
     for (var i = 0; i < arguments.length; i++) add(appEl, arguments[i]);
     window.scrollTo(0, 0);
   }
@@ -209,6 +218,7 @@
     if (/access_token|refresh_token|type=recovery|error_description/.test(hash)) { hash = '#/'; history.replaceState(null, '', location.pathname); }
     var parts = hash.replace(/^#\/?/, '').split('/');
     var page = parts[0] || '';
+    curPage = page;
     try {
       var uid = await currentUid();
       if (uid !== loadedUid || (uid && !profile)) await loadUser();
