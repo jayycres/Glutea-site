@@ -192,6 +192,7 @@
       return;
     }
     if (isMember()) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/hub' }, '💗 My campaign', attn.n ? h('span', { class: 'dot' }, String(attn.n)) : null));
+    if (!isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/profile' }, '🙋‍♀️ My profile'));
     if (!isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/messages' }, '💬 Messages', attn.dm ? h('span', { class: 'dot' }, '1') : null));
     if (isAdmin) navEl.appendChild(h('a', { class: 'pill-btn', href: '#/admin' }, '👑 Owner', attn.waiting + attn.dmAdmin ? h('span', { class: 'dot' }, String(attn.waiting + attn.dmAdmin)) : null));
     navEl.appendChild(h('button', { class: 'pill-btn', type: 'button', onclick: async function () { await sb.auth.signOut(); user = null; isAdmin = false; campaigns = []; loadedUid = null; attn = { n: 0, items: [], waiting: 0, dm: 0, dmAdmin: 0 }; drawNav(); go('#/'); } }, 'Sign out'));
@@ -222,6 +223,7 @@
       else if (!user) viewLanding();
       else if (page === 'join') await viewJoin();
       else if (page === 'messages') await viewMessages();
+      else if (page === 'profile') await viewProfile();
       else if (page === 'hub') await viewHub(parts[1] || 'brief');
       else if (page === 'new') viewNewVideo();
       else if (page === 'video') await viewVideo(parts[1]);
@@ -744,10 +746,79 @@
     }));
   }
 
+  // ---------- my profile (photo, bio, handles, public Glutea Creators page) ----------
+  var AVATAR_BASE = SUPABASE_URL + '/storage/v1/object/public/creator-avatars/';
+  function avatarUrl(path) { return path ? AVATAR_BASE + encodeURI(path) : ''; }
+  function cleanHandle(x) {
+    x = (x || '').trim().replace(/^https?:\/\/(www\.)?(instagram\.com|tiktok\.com)\/(@)?/i, '').replace(/^@/, '').replace(/[\/?#].*$/, '');
+    return /^[A-Za-z0-9._]{1,40}$/.test(x) ? x : '';
+  }
+  function squarePhoto(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var S = 480, c = document.createElement('canvas'); c.width = S; c.height = S;
+        var side = Math.min(img.width, img.height), sx = (img.width - side) / 2, sy = (img.height - side) / 2;
+        c.getContext('2d').drawImage(img, sx, sy, side, side, 0, 0, S, S);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { if (b) resolve(b); else reject(new Error('blob')); }, 'image/jpeg', 0.85);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+  async function viewProfile(msg) {
+    var fresh = (await sb.from('creator_profiles').select('*').eq('user_id', user.id).maybeSingle()).data;
+    if (fresh) profile = fresh;
+    var p = profile || {};
+    var slot = h('div', {});
+    var pending = null;
+    var pic = h('div', { class: 'avatar-lg' });
+    function showPic(src) { pic.textContent = ''; pic.appendChild(src ? h('img', { src: src, alt: 'Your photo' }) : h('span', {}, '🙋‍♀️')); }
+    showPic(avatarUrl(p.avatar_path));
+    var file = h('input', { type: 'file', accept: 'image/*', onchange: async function () {
+      var fl = file.files && file.files[0]; if (!fl) return;
+      try { pending = await squarePhoto(fl); showPic(URL.createObjectURL(pending)); setNote(slot, ''); }
+      catch (e) { pending = null; setNote(slot, 'We could not read that photo. Please try a different one.', 'err'); }
+    } });
+    var status = p.show_public ? (p.approved ? '✅ You are showing on the Glutea Creators page.' : '⏳ Thank you! Glutea will look over your profile and approve it soon.') : 'Your profile is private right now. Only Glutea can see it.';
+    var f = h('form', { onsubmit: async function (ev) {
+      ev.preventDefault();
+      var btn = f.querySelector('button.btn'); busy(btn, true, 'Saving…'); setNote(slot, '');
+      function stop(text) { setNote(slot, text, 'err'); busy(btn, false, 'Save my profile 💗'); }
+      var name = clean(f.nm.value, 80); if (!name) return stop('Please add your name.');
+      var ig = f.ig.value.trim() ? cleanHandle(f.ig.value) : null, tt = f.tt.value.trim() ? cleanHandle(f.tt.value) : null;
+      if ((f.ig.value.trim() && !ig) || (f.tt.value.trim() && !tt)) return stop('Handles can only use letters, numbers, dots and underscores, for example @yourname.');
+      var path = p.avatar_path || null;
+      if (pending) {
+        var np = user.id + '/' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + '.jpg';
+        var up = await sb.storage.from('creator-avatars').upload(np, pending, { contentType: 'image/jpeg', cacheControl: '31536000' });
+        if (up.error) return stop('We could not upload that photo. Please try again.');
+        path = np;
+      }
+      var u = await sb.from('creator_profiles').update({ display_name: name, bio: clean(f.bio.value, 200) || null, instagram: ig ? '@' + ig : null, tiktok: tt ? '@' + tt : null, avatar_path: path, show_public: f.share.checked }).eq('user_id', user.id).select().maybeSingle();
+      if (u.error || !u.data) return stop('We could not save that. Please try again, or email support@glutea.app.');
+      if (pending && p.avatar_path && p.avatar_path !== path) { try { await sb.storage.from('creator-avatars').remove([p.avatar_path]); } catch (e) { /* best effort */ } }
+      profile = u.data;
+      viewProfile('Saved! ' + (u.data.show_public ? 'Glutea will look over your profile and approve it before it shows.' : 'Your profile stays private.'));
+    } },
+      h('div', { class: 'profile-top' }, pic, h('div', {}, h('label', {}, 'Your photo', h('small', {}, 'A clear photo of you works best. It is cropped to a square.'), file))),
+      field('Your name', h('input', { name: 'nm', required: true, maxlength: 80, value: p.display_name || '' })),
+      field('Short bio', h('textarea', { name: 'bio', maxlength: 200, rows: 3, placeholder: 'For example: Houston, glute training, gym girl and coffee lover.' }, p.bio || ''), 'Up to 200 characters.'),
+      h('div', { class: 'row' }, field('📸 Instagram', h('input', { name: 'ig', maxlength: 80, placeholder: '@yourname', value: p.instagram || '' })), field('🎵 TikTok', h('input', { name: 'tt', maxlength: 80, placeholder: '@yourname (optional)', value: p.tiktok || '' }))),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'share', checked: !!p.show_public }),
+        h('span', {}, 'I agree that Glutea may show my photo, name, bio and social handles on the public Glutea Creators page (glutea.app/glutea-creators), and may link to or show the Reels I post for Glutea there, along with their view counts. I can turn this off here at any time and it will come down. This is in addition to my creator agreement.')),
+      h('button', { class: 'btn', type: 'submit' }, 'Save my profile 💗'));
+    render(pageHead('🙋‍♀️ My ', 'profile', 'Add a photo and a short bio, and choose whether to be featured on the Glutea Creators page.'),
+      msg ? note(msg, 'ok') : null,
+      h('div', { class: 'panel pink' }, h('b', {}, status), p.show_public && p.approved ? h('span', {}, ' ', h('a', { href: '/glutea-creators/', target: '_blank', rel: 'noopener' }, 'See the page ↗')) : null),
+      h('div', { class: 'panel' }, slot, f));
+  }
+
   async function viewAdmin(tab, arg) {
     if (tab === 'video' && arg) return viewAdminVideo(arg);
     if (tab === 'chat' && arg) return viewAdminChat(arg);
-    var tabsDef = [['review', '🔍 Review'], ['messages', '💬 Messages'], ['apps', '📝 Applications'], ['people', '👯 Creators'], ['campaign', '🎯 Campaign']];
+    var tabsDef = [['review', '🔍 Review'], ['messages', '💬 Messages'], ['apps', '📝 Applications'], ['people', '👯 Creators'], ['campaign', '🎯 Campaign'], ['showcase', '🌟 Creators page']];
     var tabs = h('div', { class: 'tabs' }, tabsDef.map(function (t) { return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/admin/' + t[0] }, t[1], (t[0] === 'review' && attn.waiting) ? h('span', { class: 'dot' }, String(attn.waiting)) : (t[0] === 'messages' && attn.dmAdmin) ? h('span', { class: 'dot' }, String(attn.dmAdmin)) : null); }));
     var head = pageHead('👑 Owner ', 'screen');
     var c = adminCampaign();
@@ -776,6 +847,28 @@
             h('span', {}, h('b', {}, c2.display_name || c2.email), h('span', { class: 'sub' }, c2.email, h('br'), statusLine(c2), h('br'), snippet)),
             h('span', { class: 'right' }, unread ? h('span', { class: 'dot' }, '!') : null, l ? h('span', { class: 'small' }, fmtDate(l.created_at)) : null));
         })) : empty('👯', 'No creator accounts yet.'));
+    }
+
+    if (tab === 'showcase') {
+      var sp = (await sb.from('creator_profiles').select('*').eq('show_public', true).order('consent_at', { ascending: true })).data || [];
+      var sslot = h('div', {});
+      return render(head, tabs,
+        h('p', { class: 'muted' }, 'Creators who ticked the box to appear on the public Glutea Creators page. Nothing shows until you approve it. If a creator changes their photo, name, bio or handles, it goes back to waiting.'),
+        h('p', {}, h('a', { href: '/glutea-creators/', target: '_blank', rel: 'noopener' }, 'Open the public page ↗')),
+        sslot,
+        sp.length ? h('div', { class: 'list' }, sp.map(function (c3) {
+          var btn = h('button', { class: 'pill-btn' + (c3.approved ? '' : ' on'), type: 'button', onclick: async function () {
+            busy(btn, true);
+            var r = await sb.rpc('admin_set_creator_approved', { p_user: c3.user_id, p_approved: !c3.approved });
+            if (r.error) { busy(btn, false); setNote(sslot, nice(r.error), 'err'); return; }
+            route();
+          } }, c3.approved ? 'Hide from page' : 'Approve and show');
+          return h('div', { class: 'item' },
+            h('div', { class: 'avatar-sm' }, c3.avatar_path ? h('img', { src: avatarUrl(c3.avatar_path), alt: '' }) : h('span', {}, '🙋‍♀️')),
+            h('span', { style: 'flex:1' }, h('b', {}, c3.display_name), h('span', { class: 'sub' }, (c3.instagram || '') + (c3.tiktok ? ' · ' + c3.tiktok : '')), h('span', { class: 'sub' }, c3.bio || 'No bio yet'),
+              h('span', { class: 'sub' }, c3.approved ? '✅ Showing on the page' : '⏳ Waiting for your approval')),
+            h('span', { class: 'right' }, btn));
+        })) : empty('🌟', 'Nobody has opted in yet.'));
     }
 
     if (tab === 'apps') {

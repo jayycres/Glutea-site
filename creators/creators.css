@@ -166,3 +166,12 @@ img, svg, video { max-width: 100%; }
 .video-cover .play { width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg, #f48fb1, #d94a82); color: #fff; font-size: 22px; display: flex; align-items: center; justify-content: center; padding-left: 4px; box-shadow: 0 6px 16px rgba(217, 74, 130, .35); }
 .video-cover .cap { color: #b03a6b; font-weight: 700; font-size: 15px; }
 .video-cover:hover .play, .video-cover:focus-visible .play { transform: scale(1.06); }
+
+/* profile + creators page */
+.avatar-lg { width: 96px; height: 96px; border-radius: 50%; overflow: hidden; background: var(--soft2, #FFF1F6); border: 3px solid var(--soft); display: flex; align-items: center; justify-content: center; font-size: 40px; flex: none; }
+.avatar-lg img, .avatar-sm img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-sm { width: 56px; height: 56px; border-radius: 50%; overflow: hidden; background: var(--soft2, #FFF1F6); border: 2px solid var(--soft); display: flex; align-items: center; justify-content: center; font-size: 24px; flex: none; }
+.profile-top { display: flex; gap: 16px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+.profile-top > div:last-child { flex: 1; min-width: 200px; }
+label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; font-size: 14px; line-height: 1.5; background: var(--soft2, #FFF1F6); border-radius: 16px; padding: 14px; margin: 14px 0; }
+label.check input { width: auto; margin-top: 3px; flex: none; }

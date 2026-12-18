@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glutea Creators</title>
+<meta name="description" content="Meet the women who train, share and make videos with Glutea, the glute training app for women.">
+<link rel="canonical" href="https://glutea.app/glutea-creators/">
+<link rel="icon" href="/assets/favicon.png">
+<link rel="apple-touch-icon" href="/assets/icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Glutea Creators">
+<meta property="og:description" content="Meet the women who train, share and make videos with Glutea, the glute training app for women.">
+<meta property="og:url" content="https://glutea.app/glutea-creators/">
+<meta property="og:site_name" content="Glutea">
+<meta property="og:image" content="https://glutea.app/assets/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://glutea.app/assets/og-image.png">
+<link rel="stylesheet" href="/assets/learn.css">
+<style>
+.cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; margin: 24px 0 8px; }
+.cc { background: var(--card); border: 1px solid var(--soft); border-radius: 22px; padding: 22px 18px 18px; text-align: center; box-shadow: 0 6px 20px rgba(217, 74, 130, .07); }
+.cc .av { width: 104px; height: 104px; border-radius: 50%; overflow: hidden; margin: 0 auto 12px; background: var(--bg2); border: 3px solid var(--soft); display: flex; align-items: center; justify-content: center; font-size: 42px; }
+.cc .av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cc h3 { margin: 0 0 4px; font-size: 18px; }
+.cc p { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
+.cc .links { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.cc .links a { border: 1.5px solid var(--soft); border-radius: 999px; padding: 4px 12px; font-size: 13px; background: var(--bg); }
+.cstate { color: var(--muted); text-align: center; padding: 28px 8px; }
+</style>
+</head>
+<body data-lang="en">
+<div class="wrap">
+  <div class="top"><a class="home" href="/"><img src="/assets/wordmark.png" alt="Glutea"></a><div class="top-right"><a class="creator-link" href="/creators/">✨ <span data-en>Become a creator</span><span data-es>Sé creadora</span></a><button class="lang" id="lang" type="button" aria-label="Change language">ES · Español</button></div></div>
+  <header class="page">
+    <h1><span data-en>Glutea <em>Creators</em></span><span data-es>Creadoras de <em>Glutea</em></span></h1>
+    <p class="lead"><span data-en>The women who train, share and make videos with Glutea.</span><span data-es>Las mujeres que entrenan, comparten y hacen videos con Glutea.</span></p>
+  </header>
+  <main>
+    <div id="creators" class="cgrid" aria-live="polite"></div>
+    <p id="cstate" class="cstate"><span data-en>Loading…</span><span data-es>Cargando…</span></p>
+    <p class="note"><span data-en>Our creators receive payment and a free Glutea membership for the videos they make. Their views and opinions are their own. Glutea is for general fitness and education, not medical advice.</span><span data-es>Nuestras creadoras reciben un pago y una membresía gratis de Glutea por los videos que hacen. Sus opiniones son suyas. Glutea es para ejercicio general y educación, no es consejo médico.</span></p>
+    <div class="cta">
+      <h2><span data-en>Want to be featured?</span><span data-es>¿Quieres aparecer aquí?</span></h2>
+      <p><span data-en>We work with new creators all the time.</span><span data-es>Trabajamos con nuevas creadoras todo el tiempo.</span></p>
+      <a class="btn" href="/creators/"><span data-en>Become a creator</span><span data-es>Sé creadora</span></a>
+    </div>
+  </main>
+</div>
+<footer>
+  <div class="links"><a href="/learn/"><span data-en>Learn</span><span data-es>Aprende</span></a> · <a href="/support/"><span data-en>Support</span><span data-es>Soporte</span></a> · <a href="/privacy/"><span data-en>Privacy</span><span data-es>Privacidad</span></a> · <a href="/terms/"><span data-en>Terms</span><span data-es>Términos</span></a> · <a href="mailto:support@glutea.app">support@glutea.app</a></div>
+  © 2026 Gold App LLC
+</footer>
+<script src="/assets/learn.js"></script>
+<script>
+(function () {
+  var URL_ = 'https://ihacmfqsghmslkwewxjs.supabase.co', KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImloYWNtZnFzZ2htc2xrd2V3eGpzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5Mjg2NzYsImV4cCI6MjEwOTUwNDY3Nn0.McFa8Lf-VLbdVpdeEuplPlywwjLJ9vN3QwhDTUCkvzM';
+  var grid = document.getElementById('creators'), state = document.getElementById('cstate');
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+  function handle(x) { x = (x || '').trim().replace(/^@/, ''); return /^[A-Za-z0-9._]{1,40}$/.test(x) ? x : ''; }
+  function say(en, es) { state.textContent = ''; var a = el('span', '', en), b = el('span', '', es); a.setAttribute('data-en', ''); b.setAttribute('data-es', ''); state.appendChild(a); state.appendChild(b); state.hidden = false; }
+  function link(href, label) { var a = el('a', '', label); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+  fetch(URL_ + '/rest/v1/rpc/public_creators', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: KEY, Authorization: 'Bearer ' + KEY }, body: '{}' })
+    .then(function (r) { if (!r.ok) throw new Error('bad'); return r.json(); })
+    .then(function (rows) {
+      if (!rows.length) { say('Our first creators are joining now. Check back soon!', '¡Nuestras primeras creadoras se están uniendo! Vuelve pronto.'); return; }
+      state.hidden = true;
+      rows.forEach(function (p) {
+        var card = el('div', 'cc'), av = el('div', 'av');
+        if (p.avatar_path) { var img = document.createElement('img'); img.src = URL_ + '/storage/v1/object/public/creator-avatars/' + encodeURI(p.avatar_path); img.alt = ''; img.loading = 'lazy'; av.appendChild(img); } else av.textContent = '\uD83D\uDE4B\u200D\u2640\uFE0F';
+        card.appendChild(av); card.appendChild(el('h3', '', p.display_name));
+        if (p.bio) card.appendChild(el('p', '', p.bio));
+        var links = el('div', 'links'), ig = handle(p.instagram), tt = handle(p.tiktok);
+        if (ig) links.appendChild(link('https://www.instagram.com/' + ig + '/', 'Instagram'));
+        if (tt) links.appendChild(link('https://www.tiktok.com/@' + tt, 'TikTok'));
+        if (links.children.length) card.appendChild(links);
+        grid.appendChild(card);
+      });
+    })
+    .catch(function () { say('We could not load the creators right now. Please try again soon.', 'No pudimos cargar a las creadoras ahora. Inténtalo de nuevo pronto.'); });
+})();
+</script>
+
+</body>
+</html>
