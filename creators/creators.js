@@ -786,9 +786,10 @@
     var pic = h('div', { class: 'avatar-lg' });
     function showPic(src) { pic.textContent = ''; pic.appendChild(src ? h('img', { src: src, alt: 'Your photo' }) : h('span', {}, '🙋‍♀️')); }
     showPic(avatarUrl(p.avatar_path));
+    var photoLabel = h('span', {}, p.avatar_path ? '📷 Change photo' : '📷 Add photo');
     var file = h('input', { type: 'file', accept: 'image/*', onchange: async function () {
       var fl = file.files && file.files[0]; if (!fl) return;
-      try { pending = await squarePhoto(fl); showPic(URL.createObjectURL(pending)); setNote(slot, ''); }
+      try { pending = await squarePhoto(fl); showPic(URL.createObjectURL(pending)); photoLabel.textContent = '📷 Change photo'; setNote(slot, ''); }
       catch (e) { pending = null; setNote(slot, 'We could not read that photo. Please try a different one.', 'err'); }
     } });
     var status = p.show_public ? (p.approved ? '✅ You are showing on the Glutea Creators page.' : '⏳ Thank you! Glutea will look over your profile and approve it soon.') : 'Your profile is private right now. Only Glutea can see it.';
@@ -812,7 +813,7 @@
       profile = u.data;
       viewProfile('Saved! ' + (u.data.show_public ? 'Glutea will look over your profile and approve it before it shows.' : 'Your profile stays private.'));
     } },
-      h('div', { class: 'profile-top' }, pic, h('div', {}, h('label', {}, 'Your photo', h('small', {}, 'A clear photo of you works best. It is cropped to a square.'), file))),
+      h('div', { class: 'profile-top' }, pic, h('label', { class: 'photo-btn' }, photoLabel, file), h('small', {}, 'A clear photo of you works best. It is cropped to a square.')),
       field('Your name', h('input', { name: 'nm', required: true, maxlength: 80, value: p.display_name || '' })),
       field('Short bio', h('textarea', { name: 'bio', maxlength: 200, rows: 3, placeholder: 'For example: Houston, glute training, gym girl and coffee lover.' }, p.bio || ''), 'Up to 200 characters.'),
       h('div', { class: 'row' }, field('📸 Instagram', h('input', { name: 'ig', maxlength: 80, placeholder: '@yourname', value: p.instagram || '' })), field('🎵 TikTok', h('input', { name: 'tt', maxlength: 80, placeholder: '@yourname (optional)', value: p.tiktok || '' }))),
