@@ -182,3 +182,5 @@ label.check input { width: auto; margin-top: 3px; flex: none; }
 .profile-cta b { display: block; font-size: 16px; }
 .profile-cta small { color: var(--muted); font-size: 14px; display: block; }
 .profile-cta .btn { padding: 10px 20px; font-size: 14px; white-space: nowrap; }
+details.sec .panel { box-shadow: none; border: 0; padding: 8px 0; margin: 0 0 6px; background: transparent; }
+details.sec summary .dot { margin-left: 2px; }

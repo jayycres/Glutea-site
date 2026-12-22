@@ -828,6 +828,7 @@
 
   async function viewAdmin(tab, arg) {
     if (tab === 'video' && arg) return viewAdminVideo(arg);
+    if (tab === 'creator' && arg) return viewAdminCreator(arg);
     if (tab === 'chat' && arg) return viewAdminChat(arg);
     var tabsDef = [['review', '🔍 Review'], ['messages', '💬 Messages'], ['apps', '📝 Applications'], ['people', '👯 Creators'], ['campaign', '🎯 Campaign'], ['showcase', '🌟 Creators page']];
     var tabs = h('div', { class: 'tabs' }, tabsDef.map(function (t) { return h('a', { class: 'pill-btn' + (tab === t[0] ? ' on' : ''), href: '#/admin/' + t[0] }, t[1], (t[0] === 'review' && attn.waiting) ? h('span', { class: 'dot' }, String(attn.waiting)) : (t[0] === 'messages' && attn.dmAdmin) ? h('span', { class: 'dot' }, String(attn.dmAdmin)) : null); }));
@@ -952,13 +953,27 @@
     ]);
     var subs = rr[0].data || [], names = {};
     (rr[1].data || []).forEach(function (p) { names[p.user_id] = p; });
-    var order = { submitted: 0, changes_requested: 1, approved: 2, posted: 3 };
-    subs.sort(function (a, b) { return order[a.status] - order[b.status] || (a.updated_at < b.updated_at ? 1 : -1); });
+    var groups = {}, list = [];
+    subs.forEach(function (s) { if (!groups[s.user_id]) { groups[s.user_id] = { uid: s.user_id, vids: [] }; list.push(groups[s.user_id]); } groups[s.user_id].vids.push(s); });
+    list.forEach(function (g) {
+      g.waiting = g.vids.filter(function (v) { return v.status === 'submitted'; }).length;
+      g.changes = g.vids.filter(function (v) { return v.status === 'changes_requested'; }).length;
+      g.approved = g.vids.filter(function (v) { return v.status === 'approved'; }).length;
+      g.posted = g.vids.filter(function (v) { return v.status === 'posted'; }).length;
+      g.latest = g.vids.reduce(function (m, v) { return v.updated_at > m ? v.updated_at : m; }, '');
+    });
+    list.sort(function (a, b) { return (b.waiting > 0) - (a.waiting > 0) || (b.changes > 0) - (a.changes > 0) || (a.latest < b.latest ? 1 : -1); });
     var waiting = subs.filter(function (s) { return s.status === 'submitted'; }).length;
     render(head, tabs, h('p', { class: 'muted' }, waiting ? '⏳ ' + waiting + ' waiting for your review' : '✅ Nothing waiting for review.'),
-      subs.length ? h('div', { class: 'list' }, subs.map(function (s) {
-        var p = names[s.user_id] || {};
-        return h('a', { class: 'item', href: '#/admin/video/' + s.id }, h('span', {}, h('b', {}, (p.display_name || 'Creator') + ' · video ' + s.number), h('span', { class: 'sub' }, (campaigns.length > 1 ? ((campaigns.filter(function (x) { return x.id === s.campaign_id; })[0] || {}).name || '') + ' · ' : '') + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram') + ' · ' + fmtDate(s.updated_at) + (s.views !== null ? ' · ' + s.views + ' views' : ''))), pill(s.status));
+      list.length ? h('div', { class: 'list' }, list.map(function (g) {
+        var p = names[g.uid] || {};
+        var bits = [];
+        if (g.waiting) bits.push(g.waiting + ' waiting');
+        if (g.changes) bits.push(g.changes + ' changes requested');
+        if (g.approved) bits.push(g.approved + ' approved');
+        if (g.posted) bits.push(g.posted + ' posted');
+        return h('a', { class: 'item', href: '#/admin/creator/' + g.uid }, h('span', {}, h('b', {}, (p.display_name || 'Creator') + (p.instagram ? ' · ' + p.instagram : '')), h('span', { class: 'sub' }, g.vids.length + ' video' + (g.vids.length === 1 ? '' : 's') + ' · ' + bits.join(' · ') + ' · ' + fmtDate(g.latest))),
+          h('span', { class: 'right' }, g.waiting ? h('span', { class: 'dot' }, String(g.waiting)) : null, g.waiting ? pill('submitted') : g.changes ? pill('changes_requested') : g.approved ? pill('approved') : pill('posted')));
       })) : empty('🎥', 'No videos yet.'));
   }
 
@@ -1026,18 +1041,13 @@
       h('p', {}, h('a', { href: '#/admin/messages' }, '← Back to messages')));
   }
 
-  async function viewAdminVideo(id) {
-    var rs = await Promise.all([
-      sb.from('submissions').select('*').eq('id', id).maybeSingle(),
-      sb.from('submission_messages').select('*').eq('submission_id', id).order('created_at', { ascending: true }),
-    ]);
-    var s = rs[0].data;
-    if (!s) return render(note('Video not found.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, '← Back')));
-    var ms = rs[1].data || [];
-    var p = (await sb.from('creator_profiles').select('*').eq('user_id', s.user_id).maybeSingle()).data || {};
+  var keepOpen = null;
+
+  // One video: its links, the conversation, and the review buttons. Used on the creator page and on the single-video page.
+  function adminVideoPanel(s, ms, p) {
+    var id = s.id;
     var slot = h('div', {});
     var msg = h('textarea', { maxlength: 2000, placeholder: 'Feedback for the creator. Be specific: what to change and why.', style: 'min-height:130px' });
-
     async function act(newStatus, btn) {
       var text = clean(msg.value, 2000);
       if (newStatus === 'changes_requested' && !text) { setNote(slot, 'Please write what needs to change.', 'err'); return; }
@@ -1051,6 +1061,7 @@
         if (u.error) { setNote(slot, nice(u.error), 'err'); if (btn) busy(btn, false); return; }
       }
       if (text || newStatus) notify('feedback', id);
+      keepOpen = id;
       route();
     }
     var vw = h('input', { type: 'number', min: '0', value: s.views === null ? '' : s.views });
@@ -1060,7 +1071,7 @@
     bChanges.addEventListener('click', function () { act('changes_requested', bChanges); });
     bApprove.addEventListener('click', function () { act('approved', bApprove); });
     bMsg.addEventListener('click', function () { act(null, bMsg); });
-    render(h('header', { class: 'page page-head' }, h('h1', {}, (p.display_name || 'Creator') + ' · video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
+    return h('div', {},
       h('div', { class: 'panel' }, h('dl', { class: 'kv' },
         h('dt', {}, 'Creator'), h('dd', {}, (p.display_name || '-') + (p.instagram ? ' · ' + p.instagram : '') + (p.tiktok ? ' · ' + p.tiktok : '')),
         h('dt', {}, 'Draft'), h('dd', {}, ext(s.draft_url)), s.draft_note ? [h('dt', {}, 'Her note'), h('dd', {}, s.draft_note)] : null,
@@ -1071,8 +1082,51 @@
         h('p', {}, bChanges, ' ', bApprove, ' ', bMsg),
         h('p', { class: 'small' }, '📧 She gets an email and a notification in the portal when you send feedback.')),
       s.status === 'posted' || s.views !== null ? h('div', { class: 'panel' }, h('h3', {}, '📈 Record views'), field('Views at day 30', vw),
-        h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: async function () { var u = await sb.from('submissions').update({ views: vw.value === '' ? null : parseInt(vw.value, 10) }).eq('id', id); setNote(slot, u.error ? nice(u.error) : 'Views saved.', u.error ? 'err' : 'ok'); } }, 'Save views'))) : null,
+        h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: async function () { var u = await sb.from('submissions').update({ views: vw.value === '' ? null : parseInt(vw.value, 10) }).eq('id', id); setNote(slot, u.error ? nice(u.error) : 'Views saved.', u.error ? 'err' : 'ok'); } }, 'Save views'))) : null);
+  }
+
+  // One creator, all her videos together, each with its own review buttons.
+  async function viewAdminCreator(uid) {
+    if (!/^[0-9a-f-]{36}$/i.test(uid)) return go('#/admin/review');
+    var rs = await Promise.all([
+      sb.from('creator_profiles').select('*').eq('user_id', uid).maybeSingle(),
+      sb.from('submissions').select('*').eq('user_id', uid).order('number', { ascending: true }),
+    ]);
+    var p = rs[0].data || {}, subs = rs[1].data || [];
+    if (!subs.length) return render(note('No videos from this creator yet.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, '← Back')));
+    var ids = subs.map(function (x) { return x.id; });
+    var mr = await sb.from('submission_messages').select('*').in('submission_id', ids).order('created_at', { ascending: true });
+    var byVid = {};
+    (mr.data || []).forEach(function (m) { (byVid[m.submission_id] = byVid[m.submission_id] || []).push(m); });
+    var open = keepOpen; keepOpen = null;
+    var anyOpen = open || subs.some(function (x) { return x.status === 'submitted'; });
+    var sections = subs.map(function (v, i) {
+      var isOpen = open ? v.id === open : (v.status === 'submitted' || (!anyOpen && i === subs.length - 1));
+      var d = h('details', { class: 'sec', open: isOpen },
+        h('summary', {}, h('span', { class: 'ic' }, v.platform === 'tiktok' ? '🎵' : '📸'), 'Video ' + v.number, ' ', pill(v.status), v.status === 'submitted' ? h('span', { class: 'dot' }, '!') : null,
+          h('span', { class: 'sub', style: 'font-weight:400;margin-left:6px' }, fmtDate(v.updated_at))),
+        adminVideoPanel(v, byVid[v.id] || [], p));
+      return d;
+    });
+    var waiting = subs.filter(function (x) { return x.status === 'submitted'; }).length;
+    render(h('header', { class: 'page page-head' }, h('h1', {}, '🎬 ', h('em', {}, p.display_name || 'Creator')), h('p', { class: 'muted' }, (p.instagram || '') + (p.tiktok ? ' · ' + p.tiktok : '') + ' · ' + subs.length + ' video' + (subs.length === 1 ? '' : 's') + (waiting ? ' · ' + waiting + ' waiting for you' : ''))),
+      h('p', {}, h('a', { class: 'pill-btn', href: '#/admin/chat/' + uid }, '💬 Message her (not about a video)')),
+      sections,
       h('p', {}, h('a', { href: '#/admin/review' }, '← Back to the review list')));
+  }
+
+  async function viewAdminVideo(id) {
+    var rs = await Promise.all([
+      sb.from('submissions').select('*').eq('id', id).maybeSingle(),
+      sb.from('submission_messages').select('*').eq('submission_id', id).order('created_at', { ascending: true }),
+    ]);
+    var s = rs[0].data;
+    if (!s) return render(note('Video not found.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, '← Back')));
+    var ms = rs[1].data || [];
+    var p = (await sb.from('creator_profiles').select('*').eq('user_id', s.user_id).maybeSingle()).data || {};
+    render(h('header', { class: 'page page-head' }, h('h1', {}, (p.display_name || 'Creator') + ' · video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
+      adminVideoPanel(s, ms, p),
+      h('p', {}, h('a', { href: '#/admin/creator/' + s.user_id }, '← All of her videos'), ' · ', h('a', { href: '#/admin/review' }, 'Review list')));
   }
 
   window.addEventListener('hashchange', route);
