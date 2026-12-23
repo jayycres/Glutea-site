@@ -128,13 +128,32 @@
 
   // ---------- "seen" tracking so new answers from the owner show up as a badge ----------
   function seenMap() { try { return JSON.parse(localStorage.getItem('glutea-seen') || '{}'); } catch (e) { return {}; } }
-  function markSeen(id) { try { var m = seenMap(); m[id] = new Date().toISOString(); localStorage.setItem('glutea-seen', JSON.stringify(m)); } catch (e) { /* fine */ } }
+  function markSeen(id) { try { var m = seenMap(); m[id] = new Date().toISOString(); localStorage.setItem('glutea-seen', JSON.stringify(m)); } catch (e) { /* fine */ } clearTimeout(seenTimer); seenTimer = setTimeout(function () { loadAttention().then(drawNav); }, 50); }
+  var seenTimer = null;
   async function loadAttention() {
     attn = { n: 0, items: [], waiting: 0, dm: 0, dmAdmin: 0 };
     if (!user) return;
     try {
       var jobs = [];
-      if (isAdmin) jobs.push(sb.from('submissions').select('id', { count: 'exact', head: true }).eq('status', 'submitted').then(function (r) { attn.waiting = r.count || 0; }));
+      if (isAdmin) jobs.push(Promise.all([
+        sb.from('submissions').select('id, status, superseded, created_at, draft_sent_at').eq('superseded', false),
+        sb.from('submission_messages').select('submission_id, created_at').eq('from_admin', false).order('created_at', { ascending: false }).limit(500),
+      ]).then(function (rs) {
+        var seen = seenMap(), ids = {};
+        (rs[0].data || []).forEach(function (v) {
+          if (v.status !== 'submitted') return;
+          var t = v.draft_sent_at || v.created_at, k = 'v:' + v.id;
+          if (!seen[k] || new Date(t) > new Date(seen[k])) ids[v.id] = true;
+        });
+        var live = {}; (rs[0].data || []).forEach(function (v) { live[v.id] = true; });
+        var done = {};
+        (rs[1].data || []).forEach(function (m) {
+          if (done[m.submission_id] || !live[m.submission_id]) return; done[m.submission_id] = true;
+          var k = 'v:' + m.submission_id;
+          if (!seen[k] || new Date(m.created_at) > new Date(seen[k])) ids[m.submission_id] = true;
+        });
+        attn.waiting = Object.keys(ids).length;
+      }));
       if (isAdmin) jobs.push(sb.from('creator_dm').select('creator_id, from_admin, created_at').order('created_at', { ascending: false }).limit(1000).then(function (r) {
         var seen = seenMap(), done = {};
         (r.data || []).forEach(function (m) {
@@ -1109,6 +1128,7 @@
     var byVid = {};
     (mr.data || []).forEach(function (m) { (byVid[m.submission_id] = byVid[m.submission_id] || []).push(m); });
     var allSubs = subs.slice();
+    subs.forEach(function (x) { markSeen('v:' + x.id); });
     var open = keepOpen; keepOpen = null;
     var anyOpen = open || subs.some(function (x) { return x.status === 'submitted' && !x.superseded; });
     var sections = subs.map(function (v, i) {
@@ -1134,6 +1154,7 @@
     if (!s) return render(note('Video not found.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, '← Back')));
     var ms = rs[1].data || [];
     var p = (await sb.from('creator_profiles').select('*').eq('user_id', s.user_id).maybeSingle()).data || {};
+    markSeen('v:' + id);
     render(h('header', { class: 'page page-head' }, h('h1', {}, (p.display_name || 'Creator') + ' · ', h('em', {}, vidName(s))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, 'Video ' + s.number + ' · ' + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel') + ' · ' + sentLine(s)))),
       adminVideoPanel(s, ms, p),
       h('p', {}, h('a', { href: '#/admin/creator/' + s.user_id }, '← All of her videos'), ' · ', h('a', { href: '#/admin/review' }, 'Review list')));
