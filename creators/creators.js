@@ -75,6 +75,7 @@
     }
     return t;
   }
+  function versionOf(s, all) { var n = 1, cur = s, guard = 0; while (cur && cur.previous_id && guard++ < 50) { cur = all.filter(function (x) { return x.id === cur.previous_id; })[0]; if (cur) n++; } return n; }
   function vidName(s) { return s.title ? s.title : 'Video ' + s.number; }
   function sentLine(s) { var t = fmtTime(s.draft_sent_at || s.created_at), first = fmtTime(s.created_at); return 'Sent ' + t + (s.draft_sent_at && s.draft_sent_at !== s.created_at && fmtTime(s.draft_sent_at) !== first ? ' (new version; first sent ' + first + ')' : ''); }
   function fmtTime(x) { try { return new Date(x).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
@@ -148,12 +149,13 @@
       }));
       if (isMember()) {
         jobs.push(Promise.all([
-          sb.from('submissions').select('id, number, status').eq('user_id', user.id),
+          sb.from('submissions').select('id, number, status, superseded').eq('user_id', user.id),
           sb.from('submission_messages').select('submission_id, created_at').eq('from_admin', true),
         ]).then(function (rs) {
           var subs = rs[0].data || [], msgs = rs[1].data || [], seen = seenMap(), latest = {};
           msgs.forEach(function (m) { if (!latest[m.submission_id] || new Date(m.created_at) > new Date(latest[m.submission_id])) latest[m.submission_id] = m.created_at; });
           subs.forEach(function (s) {
+            if (s.superseded) return;
             var unread = !!latest[s.id] && (!seen[s.id] || new Date(latest[s.id]) > new Date(seen[s.id]));
             var act = s.status === 'changes_requested' || s.status === 'approved';
             if (unread || act) { attn.n++; attn.items.push({ id: s.id, number: s.number, status: s.status, unread: unread }); }
@@ -453,7 +455,7 @@
       var list = r.data || [];
       return render(head, banner, tabs,
         h('p', {}, h('a', { class: 'btn', href: '#/new' }, '🎬 New video')),
-        list.length ? h('div', { class: 'list' }, list.slice().sort(function (a, b) { return (a.draft_sent_at || a.created_at) < (b.draft_sent_at || b.created_at) ? 1 : -1; }).map(function (s) {
+        list.filter(function (x) { return !x.superseded; }).length ? h('div', { class: 'list' }, list.filter(function (x) { return !x.superseded; }).sort(function (a, b) { return (a.draft_sent_at || a.created_at) < (b.draft_sent_at || b.created_at) ? 1 : -1; }).map(function (s) {
           return h('a', { class: 'item', href: '#/video/' + s.id }, h('span', {}, h('b', {}, vidName(s) + ' · ' + (s.platform === 'tiktok' ? '🎵 TikTok' : '📸 Instagram')), h('span', { class: 'sub' }, 'Video ' + s.number + ' · ' + sentLine(s))), h('span', { class: 'right' }, needsYou(s.id) ? h('span', { class: 'dot' }, '!') : null, pill(s.status)));
         })) : empty('🎥', 'No videos yet. When your first draft is ready, tap New video and paste a link to it.'));
     }
@@ -683,20 +685,22 @@
     var slot = h('div', {});
     var action = null;
 
-    if (s.status === 'changes_requested') {
+    if (s.status === 'changes_requested' && !s.superseded) {
       var f = h('form', { onsubmit: async function (ev) {
         ev.preventDefault(); var btn = f.querySelector('button.btn'); busy(btn, true, 'Sending…'); setNote(slot, '');
         var link = clean(f.link.value, 600);
         if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste a full link that starts with https://', 'err'); busy(btn, false, 'Send updated draft 🚀'); return; }
-        var u = await sb.from('submissions').update({ draft_url: link, draft_note: clean(f.nt.value, 1500) || null, status: 'submitted' }).eq('id', id);
-        if (u.error) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'Send updated draft 🚀'); return; }
-        notify('submitted', id); route();
+        var u = await sb.from('submissions').insert({ campaign_id: s.campaign_id, user_id: user.id, number: s.number, title: s.title, platform: s.platform, draft_url: link, draft_note: clean(f.nt.value, 1500) || null, previous_id: s.id }).select().maybeSingle();
+        if (u.error || !u.data) { setNote(slot, nice(u.error), 'err'); busy(btn, false, 'Send updated draft 🚀'); return; }
+        notify('submitted', u.data.id); go('#/video/' + u.data.id);
       } },
         h('h3', {}, '✏️ Send your updated draft'),
         field('Link to the new version', h('input', { name: 'link', type: 'url', required: true, maxlength: 600, value: s.draft_url })),
         field('What did you change?', h('textarea', { name: 'nt', maxlength: 1500 })),
         h('button', { class: 'btn', type: 'submit' }, 'Send updated draft 🚀'));
       action = h('div', { class: 'panel' }, f, slot);
+    } else if (s.superseded) {
+      action = h('div', { class: 'panel' }, h('p', { class: 'muted' }, '📁 This is an older version. You sent a newer one, so check your videos list for the latest.'));
     } else if (s.status === 'approved') {
       var f2 = h('form', { onsubmit: async function (ev) {
         ev.preventDefault(); var btn = f2.querySelector('button.btn'); busy(btn, true, 'Saving…'); setNote(slot, '');
@@ -957,7 +961,7 @@
     var subs = rr[0].data || [], names = {};
     (rr[1].data || []).forEach(function (p) { names[p.user_id] = p; });
     var groups = {}, list = [];
-    subs.forEach(function (s) { if (!groups[s.user_id]) { groups[s.user_id] = { uid: s.user_id, vids: [] }; list.push(groups[s.user_id]); } groups[s.user_id].vids.push(s); });
+    subs.forEach(function (s) { if (s.superseded) return; if (!groups[s.user_id]) { groups[s.user_id] = { uid: s.user_id, vids: [] }; list.push(groups[s.user_id]); } groups[s.user_id].vids.push(s); });
     list.forEach(function (g) {
       g.waiting = g.vids.filter(function (v) { return v.status === 'submitted'; }).length;
       g.changes = g.vids.filter(function (v) { return v.status === 'changes_requested'; }).length;
@@ -966,7 +970,7 @@
       g.latest = g.vids.reduce(function (m, v) { return v.updated_at > m ? v.updated_at : m; }, '');
     });
     list.sort(function (a, b) { return (b.waiting > 0) - (a.waiting > 0) || (b.changes > 0) - (a.changes > 0) || (a.latest < b.latest ? 1 : -1); });
-    var waiting = subs.filter(function (s) { return s.status === 'submitted'; }).length;
+    var waiting = subs.filter(function (s) { return s.status === 'submitted' && !s.superseded; }).length;
     render(head, tabs, h('p', { class: 'muted' }, waiting ? '⏳ ' + waiting + ' waiting for your review' : '✅ Nothing waiting for review.'),
       list.length ? h('div', { class: 'list' }, list.map(function (g) {
         var p = names[g.uid] || {};
@@ -1048,6 +1052,7 @@
 
   // One video: its links, the conversation, and the review buttons. Used on the creator page and on the single-video page.
   function adminVideoPanel(s, ms, p) {
+    var old = !!s.superseded;
     var id = s.id;
     var slot = h('div', {});
     var msg = h('textarea', { maxlength: 2000, placeholder: 'Feedback for the creator. Be specific: what to change and why.', style: 'min-height:130px' });
@@ -1081,9 +1086,10 @@
         s.posted_url ? [h('dt', {}, 'Posted'), h('dd', {}, ext(s.posted_url))] : null,
         s.insights_url ? [h('dt', {}, 'Insights'), h('dd', {}, ext(s.insights_url))] : null,
         s.views !== null ? [h('dt', {}, 'Views'), h('dd', {}, String(s.views))] : null)),
-      h('div', { class: 'panel' }, ms.length ? thread(ms, true) : h('p', { class: 'muted' }, 'No messages yet.'), msg, slot,
+      h('div', { class: 'panel' }, h('h3', {}, old ? '💬 Feedback you gave on this version' : '💬 Feedback on this version'), ms.length ? thread(ms, true) : h('p', { class: 'muted' }, 'No messages yet.'),
+        old ? h('p', { class: 'small' }, '📁 She sent a newer version, so feedback goes on the newest one above.') : [msg, slot,
         h('p', {}, bChanges, ' ', bApprove, ' ', bMsg),
-        h('p', { class: 'small' }, '📧 She gets an email and a notification in the portal when you send feedback.')),
+        h('p', { class: 'small' }, '📧 She gets an email and a notification in the portal when you send feedback.')]),
       s.status === 'posted' || s.views !== null ? h('div', { class: 'panel' }, h('h3', {}, '📈 Record views'), field('Views at day 30', vw),
         h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: async function () { var u = await sb.from('submissions').update({ views: vw.value === '' ? null : parseInt(vw.value, 10) }).eq('id', id); setNote(slot, u.error ? nice(u.error) : 'Views saved.', u.error ? 'err' : 'ok'); } }, 'Save views'))) : null);
   }
@@ -1102,16 +1108,17 @@
     var mr = await sb.from('submission_messages').select('*').in('submission_id', ids).order('created_at', { ascending: true });
     var byVid = {};
     (mr.data || []).forEach(function (m) { (byVid[m.submission_id] = byVid[m.submission_id] || []).push(m); });
+    var allSubs = subs.slice();
     var open = keepOpen; keepOpen = null;
-    var anyOpen = open || subs.some(function (x) { return x.status === 'submitted'; });
+    var anyOpen = open || subs.some(function (x) { return x.status === 'submitted' && !x.superseded; });
     var sections = subs.map(function (v, i) {
-      var isOpen = open ? v.id === open : (v.status === 'submitted' || (!anyOpen && i === 0));
+      var isOpen = open ? v.id === open : (!v.superseded && (v.status === 'submitted' || (!anyOpen && i === 0)));
       var d = h('details', { class: 'sec', open: isOpen },
-        h('summary', {}, h('span', { class: 'ic' }, v.platform === 'tiktok' ? '🎵' : '📸'), h('span', {}, vidName(v), h('small', { style: 'display:block;font-weight:400;color:var(--muted);font-size:13px' }, 'Video ' + v.number + ' · ' + sentLine(v))), pill(v.status), v.status === 'submitted' ? h('span', { class: 'dot' }, '!') : null),
+        h('summary', {}, h('span', { class: 'ic' }, v.platform === 'tiktok' ? '🎵' : '📸'), h('span', {}, vidName(v) + ' · version ' + versionOf(v, allSubs), h('small', { style: 'display:block;font-weight:400;color:var(--muted);font-size:13px' }, 'Video ' + v.number + ' · ' + sentLine(v))), v.superseded ? h('span', { class: 'status' }, '📁 Older version') : pill(v.status), (v.status === 'submitted' && !v.superseded) ? h('span', { class: 'dot' }, '!') : null),
         adminVideoPanel(v, byVid[v.id] || [], p));
       return d;
     });
-    var waiting = subs.filter(function (x) { return x.status === 'submitted'; }).length;
+    var waiting = subs.filter(function (x) { return x.status === 'submitted' && !x.superseded; }).length;
     render(h('header', { class: 'page page-head' }, h('h1', {}, '🎬 ', h('em', {}, p.display_name || 'Creator')), h('p', { class: 'muted' }, (p.instagram || '') + (p.tiktok ? ' · ' + p.tiktok : '') + ' · ' + subs.length + ' video' + (subs.length === 1 ? '' : 's') + (waiting ? ' · ' + waiting + ' waiting for you' : ''))),
       h('p', {}, h('a', { class: 'pill-btn', href: '#/admin/chat/' + uid }, '💬 Message her (not about a video)')),
       sections,
