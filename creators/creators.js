@@ -75,6 +75,8 @@
     }
     return t;
   }
+  function vidName(s) { return s.title ? s.title : 'Video ' + s.number; }
+  function sentLine(s) { var t = fmtTime(s.draft_sent_at || s.created_at), first = fmtTime(s.created_at); return 'Sent ' + t + (s.draft_sent_at && s.draft_sent_at !== s.created_at && fmtTime(s.draft_sent_at) !== first ? ' (new version; first sent ' + first + ')' : ''); }
   function fmtTime(x) { try { return new Date(x).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
   function note(text, kind) { return h('div', { class: 'msg' + (kind ? ' ' + kind : ''), role: kind === 'err' ? 'alert' : 'status' }, text); }
   function setNote(slot, text, kind) { slot.textContent = ''; if (text) slot.appendChild(note(text, kind)); }
@@ -451,8 +453,8 @@
       var list = r.data || [];
       return render(head, banner, tabs,
         h('p', {}, h('a', { class: 'btn', href: '#/new' }, '🎬 New video')),
-        list.length ? h('div', { class: 'list' }, list.map(function (s) {
-          return h('a', { class: 'item', href: '#/video/' + s.id }, h('span', {}, h('b', {}, 'Video ' + s.number + ' · ' + (s.platform === 'tiktok' ? '🎵 TikTok' : '📸 Instagram')), h('span', { class: 'sub' }, 'Updated ' + fmtDate(s.updated_at))), h('span', { class: 'right' }, needsYou(s.id) ? h('span', { class: 'dot' }, '!') : null, pill(s.status)));
+        list.length ? h('div', { class: 'list' }, list.slice().sort(function (a, b) { return (a.draft_sent_at || a.created_at) < (b.draft_sent_at || b.created_at) ? 1 : -1; }).map(function (s) {
+          return h('a', { class: 'item', href: '#/video/' + s.id }, h('span', {}, h('b', {}, vidName(s) + ' · ' + (s.platform === 'tiktok' ? '🎵 TikTok' : '📸 Instagram')), h('span', { class: 'sub' }, 'Video ' + s.number + ' · ' + sentLine(s))), h('span', { class: 'right' }, needsYou(s.id) ? h('span', { class: 'dot' }, '!') : null, pill(s.status)));
         })) : empty('🎥', 'No videos yet. When your first draft is ready, tap New video and paste a link to it.'));
     }
     // brief
@@ -619,11 +621,12 @@
       ev.preventDefault(); var btn = f.querySelector('button.btn'); busy(btn, true, 'Sending…'); setNote(slot, '');
       var link = clean(f.link.value, 600);
       if (!/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste a full link that starts with https://', 'err'); busy(btn, false, 'Send draft 🚀'); return; }
-      var r = await sb.from('submissions').insert({ campaign_id: c.id, user_id: user.id, number: parseInt(f.num.value, 10) || 1, platform: f.pf.value, draft_url: link, draft_note: clean(f.nt.value, 1500) || null }).select().maybeSingle();
+      var r = await sb.from('submissions').insert({ campaign_id: c.id, user_id: user.id, number: parseInt(f.num.value, 10) || 1, title: clean(f.ttl.value, 80) || null, platform: f.pf.value, draft_url: link, draft_note: clean(f.nt.value, 1500) || null }).select().maybeSingle();
       if (r.error || !r.data) { setNote(slot, nice(r.error), 'err'); busy(btn, false, 'Send draft 🚀'); return; }
       notify('submitted', r.data.id);
       go('#/video/' + r.data.id);
     } },
+      field('Name of this video', h('input', { name: 'ttl', type: 'text', required: true, maxlength: 80, placeholder: 'Example: My glute week, or Cycle tracking' }), 'A short name so we can tell your videos apart.'),
       h('div', { class: 'row' },
         field('Video number', h('input', { name: 'num', type: 'number', min: '1', max: '20', value: '1', required: true })),
         field('Platform', h('select', { name: 'pf' }, h('option', { value: 'instagram' }, '📸 Instagram Reel'), h('option', { value: 'tiktok' }, '🎵 TikTok')))),
@@ -734,7 +737,7 @@
       route();
     } }, field('Message to Glutea', h('textarea', { name: 'msg', maxlength: 2000, required: true })), h('button', { class: 'btn alt', type: 'submit' }, 'Send message'));
 
-    render(h('header', { class: 'page page-head' }, h('h1', {}, '🎬 Video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
+    render(h('header', { class: 'page page-head' }, h('h1', {}, '🎬 ', h('em', {}, vidName(s))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, 'Video ' + s.number + ' · ' + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel') + ' · ' + sentLine(s)))),
       h('div', { class: 'panel' }, h('dl', { class: 'kv' }, h('dt', {}, 'Your draft'), h('dd', {}, ext(s.draft_url)), s.draft_note ? [h('dt', {}, 'Your note'), h('dd', {}, s.draft_note)] : null),
         ms.length ? thread(ms, false) : h('p', { class: 'muted' }, '💬 No messages yet. We will answer here and by email.'), reply),
       action, h('p', {}, h('a', { href: '#/hub/videos' }, '← Back to my videos')));
@@ -1074,7 +1077,7 @@
     return h('div', {},
       h('div', { class: 'panel' }, h('dl', { class: 'kv' },
         h('dt', {}, 'Creator'), h('dd', {}, (p.display_name || '-') + (p.instagram ? ' · ' + p.instagram : '') + (p.tiktok ? ' · ' + p.tiktok : '')),
-        h('dt', {}, 'Draft'), h('dd', {}, ext(s.draft_url)), s.draft_note ? [h('dt', {}, 'Her note'), h('dd', {}, s.draft_note)] : null,
+        h('dt', {}, 'Sent'), h('dd', {}, sentLine(s).replace(/^Sent /, '')), h('dt', {}, 'Draft'), h('dd', {}, ext(s.draft_url)), s.draft_note ? [h('dt', {}, 'Her note'), h('dd', {}, s.draft_note)] : null,
         s.posted_url ? [h('dt', {}, 'Posted'), h('dd', {}, ext(s.posted_url))] : null,
         s.insights_url ? [h('dt', {}, 'Insights'), h('dd', {}, ext(s.insights_url))] : null,
         s.views !== null ? [h('dt', {}, 'Views'), h('dd', {}, String(s.views))] : null)),
@@ -1090,10 +1093,11 @@
     if (!/^[0-9a-f-]{36}$/i.test(uid)) return go('#/admin/review');
     var rs = await Promise.all([
       sb.from('creator_profiles').select('*').eq('user_id', uid).maybeSingle(),
-      sb.from('submissions').select('*').eq('user_id', uid).order('number', { ascending: true }),
+      sb.from('submissions').select('*').eq('user_id', uid),
     ]);
     var p = rs[0].data || {}, subs = rs[1].data || [];
     if (!subs.length) return render(note('No videos from this creator yet.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, '← Back')));
+    subs.sort(function (a, b) { return (a.draft_sent_at || a.created_at) < (b.draft_sent_at || b.created_at) ? 1 : -1; });
     var ids = subs.map(function (x) { return x.id; });
     var mr = await sb.from('submission_messages').select('*').in('submission_id', ids).order('created_at', { ascending: true });
     var byVid = {};
@@ -1101,10 +1105,9 @@
     var open = keepOpen; keepOpen = null;
     var anyOpen = open || subs.some(function (x) { return x.status === 'submitted'; });
     var sections = subs.map(function (v, i) {
-      var isOpen = open ? v.id === open : (v.status === 'submitted' || (!anyOpen && i === subs.length - 1));
+      var isOpen = open ? v.id === open : (v.status === 'submitted' || (!anyOpen && i === 0));
       var d = h('details', { class: 'sec', open: isOpen },
-        h('summary', {}, h('span', { class: 'ic' }, v.platform === 'tiktok' ? '🎵' : '📸'), 'Video ' + v.number, ' ', pill(v.status), v.status === 'submitted' ? h('span', { class: 'dot' }, '!') : null,
-          h('span', { class: 'sub', style: 'font-weight:400;margin-left:6px' }, fmtDate(v.updated_at))),
+        h('summary', {}, h('span', { class: 'ic' }, v.platform === 'tiktok' ? '🎵' : '📸'), h('span', {}, vidName(v), h('small', { style: 'display:block;font-weight:400;color:var(--muted);font-size:13px' }, 'Video ' + v.number + ' · ' + sentLine(v))), pill(v.status), v.status === 'submitted' ? h('span', { class: 'dot' }, '!') : null),
         adminVideoPanel(v, byVid[v.id] || [], p));
       return d;
     });
@@ -1124,7 +1127,7 @@
     if (!s) return render(note('Video not found.', 'err'), h('p', {}, h('a', { href: '#/admin/review' }, '← Back')));
     var ms = rs[1].data || [];
     var p = (await sb.from('creator_profiles').select('*').eq('user_id', s.user_id).maybeSingle()).data || {};
-    render(h('header', { class: 'page page-head' }, h('h1', {}, (p.display_name || 'Creator') + ' · video ', h('em', {}, String(s.number))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel'))),
+    render(h('header', { class: 'page page-head' }, h('h1', {}, (p.display_name || 'Creator') + ' · ', h('em', {}, vidName(s))), h('p', {}, pill(s.status), ' ', h('span', { class: 'muted' }, 'Video ' + s.number + ' · ' + (s.platform === 'tiktok' ? 'TikTok' : 'Instagram Reel') + ' · ' + sentLine(s)))),
       adminVideoPanel(s, ms, p),
       h('p', {}, h('a', { href: '#/admin/creator/' + s.user_id }, '← All of her videos'), ' · ', h('a', { href: '#/admin/review' }, 'Review list')));
   }
