@@ -1109,6 +1109,26 @@
         old ? h('p', { class: 'small' }, '📁 She sent a newer version, so feedback goes on the newest one above.') : [msg, slot,
         h('p', {}, bChanges, ' ', bApprove, ' ', bMsg),
         h('p', { class: 'small' }, '📧 She gets an email and a notification in the portal when you send feedback.')]),
+      (!old && (s.status === 'approved' || (s.status === 'posted' && !s.posted_url))) ? (function () {
+        var approvedNow = s.status === 'approved';
+        var pl = h('input', { type: 'url', maxlength: 600, placeholder: 'https://www.instagram.com/reel/… (optional)' });
+        var pb = h('button', { class: 'btn', type: 'button' }, approvedNow ? '🎉 Mark as posted' : 'Save link');
+        pb.addEventListener('click', async function () {
+          var link = (pl.value || '').trim();
+          if (link && !/^https?:\/\//i.test(link)) { setNote(slot, 'Please paste the full link, starting with https://', 'err'); return; }
+          if (!approvedNow && !link) { setNote(slot, 'Paste the link first.', 'err'); return; }
+          busy(pb, true);
+          var patch = { status: 'posted' };
+          if (link) patch.posted_url = link;
+          var u = await sb.from('submissions').update(patch).eq('id', id);
+          if (u.error) { setNote(slot, nice(u.error), 'err'); busy(pb, false, approvedNow ? '🎉 Mark as posted' : 'Save link'); return; }
+          keepOpen = id;
+          route();
+        });
+        return h('div', { class: 'panel' }, h('h3', {}, approvedNow ? '🎉 Has she posted it?' : '🔗 Add her post link'),
+          h('p', { class: 'small' }, approvedNow ? 'Tap this once her post is live. The video moves from "Approved, ready to post" to "Posted". You can paste the link too if you have it.' : 'Optional. Paste the link to her post.'),
+          field('Link to her post', pl), h('p', {}, pb));
+      })() : null,
       s.status === 'posted' || s.views !== null ? h('div', { class: 'panel' }, h('h3', {}, '📈 Record views'), field('Views at day 30', vw),
         h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: async function () { var u = await sb.from('submissions').update({ views: vw.value === '' ? null : parseInt(vw.value, 10) }).eq('id', id); setNote(slot, u.error ? nice(u.error) : 'Views saved.', u.error ? 'err' : 'ok'); } }, 'Save views'))) : null);
   }
