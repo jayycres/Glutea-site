@@ -63,6 +63,41 @@
     if (!/^https?:\/\//i.test(url || '')) return h('span', {}, url || '');
     return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text || url);
   }
+
+  // Clean handle from "@name", "name" or a full profile link. Returns '' if it does not look like a handle.
+  function handleOf(s) {
+    var x = String(s || '').trim().replace(/^https?:\/\/(www\.)?(instagram|tiktok)\.com\//i, '').replace(/^@/, '').split(/[/?#\s]/)[0].replace(/^@/, '');
+    return /^[A-Za-z0-9._]{1,40}$/.test(x) ? x : '';
+  }
+  function socialLink(s, base) {
+    var hd = handleOf(s);
+    if (!hd) return h('span', {}, s || '-');
+    return h('a', { href: base + hd, target: '_blank', rel: 'noopener noreferrer' }, '@' + hd + ' ↗');
+  }
+  // Buttons to contact an applicant: Gmail draft, Mail app, copy email, and Instagram DM profile.
+  function reachOut(a) {
+    var first = String(a.name || '').trim().split(/\s+/)[0] || 'there';
+    var subject = 'Your Glutea creator application';
+    var body = 'Hi ' + first + ',\n\nThank you so much for applying to be a Glutea creator! ';
+    var email = String(a.email || '').trim();
+    var okMail = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email);
+    var row = h('p', { class: 'actions' });
+    if (okMail) {
+      row.appendChild(h('a', { class: 'btn', target: '_blank', rel: 'noopener noreferrer', href: 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(email) + '&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body) }, '✉️ Reply in Gmail'));
+      row.appendChild(document.createTextNode(' '));
+      row.appendChild(h('a', { class: 'btn alt', href: 'mailto:' + email + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body) }, 'Mail app'));
+      row.appendChild(document.createTextNode(' '));
+      var cp = h('button', { class: 'pill-btn', type: 'button' }, '📋 Copy email');
+      cp.addEventListener('click', function () {
+        var done = function (ok) { cp.textContent = ok ? 'Copied ✓' : email; setTimeout(function () { cp.textContent = '📋 Copy email'; }, ok ? 1800 : 6000); };
+        try { navigator.clipboard.writeText(email).then(function () { done(true); }, function () { done(false); }); } catch (e) { done(false); }
+      });
+      row.appendChild(cp);
+    }
+    var ig = handleOf(a.instagram);
+    if (ig) { row.appendChild(document.createTextNode(' ')); row.appendChild(h('a', { class: 'pill-btn', href: 'https://www.instagram.com/' + ig, target: '_blank', rel: 'noopener noreferrer' }, '📸 Open Instagram to DM')); }
+    return row;
+  }
   function fmtDate(x) { try { return new Date(x).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch (e) { return ''; } }
   function statusLine(p) {
     var t = p.in_campaign ? '✅ In campaign' : '⏳ Account only, not in campaign yet';
@@ -917,7 +952,8 @@
         var notes = h('textarea', { maxlength: 2000, placeholder: 'Your notes' }); notes.value = a.admin_notes || '';
         return h('div', { class: 'panel' },
           h('h3', {}, a.name, ' ', h('span', { class: 'small' }, fmtDate(a.created_at))),
-          h('dl', { class: 'kv' }, h('dt', {}, 'Email'), h('dd', {}, a.email), h('dt', {}, 'Instagram'), h('dd', {}, a.instagram || '-'), h('dt', {}, 'TikTok'), h('dd', {}, a.tiktok || '-'),
+          reachOut(a),
+          h('dl', { class: 'kv' }, h('dt', {}, 'Email'), h('dd', {}, a.email), h('dt', {}, 'Instagram'), h('dd', {}, socialLink(a.instagram, 'https://www.instagram.com/')), h('dt', {}, 'TikTok'), h('dd', {}, socialLink(a.tiktok, 'https://www.tiktok.com/@')),
             h('dt', {}, 'Followers'), h('dd', {}, a.followers || '-'), h('dt', {}, 'Location'), h('dd', {}, a.location || '-'), h('dt', {}, 'About'), h('dd', {}, a.about || '-')),
           h('div', { class: 'row' }, field('Status', sel), field('Notes', notes)),
           h('p', {}, h('button', { class: 'pill-btn', type: 'button', onclick: async function () { var u = await sb.from('creator_applications').update({ admin_notes: clean(notes.value, 2000) || null }).eq('id', a.id); setNote(slot, u.error ? nice(u.error) : 'Notes saved.', u.error ? 'err' : 'ok'); } }, 'Save notes')));
